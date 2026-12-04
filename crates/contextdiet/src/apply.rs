@@ -585,6 +585,7 @@ struct Text {
     undo_removed: &'static str,
     undo_deleted: &'static str,
     tokens: &'static str,
+    no_saving: &'static str,
 }
 
 const EN: Text = Text {
@@ -610,6 +611,7 @@ const EN: Text = Text {
     undo_removed: "Removed the settings ContextDiet added to {path}; everything else in the file was kept.",
     undo_deleted: "The file would have been empty, so it was deleted.",
     tokens: "tokens",
+    no_saving: "no measured saving",
 };
 
 const TR: Text = Text {
@@ -635,6 +637,7 @@ const TR: Text = Text {
     undo_removed: "ContextDiet'in {path} dosyasına eklediği ayarlar kaldırıldı; dosyadaki diğer her şey korundu.",
     undo_deleted: "Dosya boş kalacağı için silindi.",
     tokens: "jeton",
+    no_saving: "ölçülmüş tasarruf yok",
 };
 
 fn text(lang: Lang) -> &'static Text {
@@ -668,7 +671,11 @@ pub fn render_plan(report: &Report, changes: &[Change], paths: &ClaudePaths, lan
                 "  - {} ({}) [{}]\n",
                 r.item.name,
                 report::kind_singular(r.item.kind, lang),
-                tok(r.item.fixed_tokens, t)
+                if r.item.fixed_tokens == 0 {
+                    t.no_saving.to_string()
+                } else {
+                    tok(r.item.fixed_tokens, t)
+                }
             ));
         }
     }

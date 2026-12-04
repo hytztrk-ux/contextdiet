@@ -264,6 +264,7 @@ struct Text {
     cannot: &'static str,
     problems: &'static str,
     mcp_note: &'static str,
+    no_saving: &'static str,
     savings: &'static str,
     profile: &'static str,
     hint: &'static str,
@@ -281,7 +282,8 @@ const EN: Text = Text {
     unsure: "Not sure about",
     cannot: "Items that cannot be disabled in this project",
     problems: "Problems",
-    mcp_note: "Note: MCP tool definitions are loaded on demand by Claude Code's tool search and are not counted here.",
+    mcp_note: "Note: MCP tool definitions are not measured: Claude Code usually loads them on demand through tool search, and their size is unknown without running the server.",
+    no_saving: "no measured saving",
     savings: "Total savings",
     profile: "Unsure items: profile decided by {model} on {date}",
     hint: "Run `/contextdiet apply` to apply the recommendations.",
@@ -299,7 +301,8 @@ const TR: Text = Text {
     unsure: "Emin olunamayanlar",
     cannot: "Bu projede kapatılamayan öğeler",
     problems: "Sorunlar",
-    mcp_note: "Not: MCP araç tanımları Claude Code'un araç aramasıyla ihtiyaç anında yüklenir, bu yüzden buradaki toplama dahil değildir.",
+    mcp_note: "Not: MCP araç tanımları ölçülmez: Claude Code bunları genellikle araç araması üzerinden ihtiyaç anında yükler ve boyutları sunucu çalıştırılmadan bilinemez.",
+    no_saving: "ölçülmüş tasarruf yok",
     savings: "Toplam tasarruf",
     profile: "Emin olunamayanlar: profili {model} belirledi, tarih {date}",
     hint: "Önerileri uygulamak için `/contextdiet apply` komutunu çalıştırın.",
@@ -396,7 +399,11 @@ pub fn render_text(r: &Report, lang: Lang) -> String {
             rec.item.name,
             kind_singular(rec.item.kind, lang),
             reason_text(rec.reason, lang),
-            tok(rec.item.fixed_tokens, t)
+            if rec.item.fixed_tokens == 0 {
+                t.no_saving.to_string()
+            } else {
+                tok(rec.item.fixed_tokens, t)
+            }
         ));
     }
     if r.unsure > 0 {
@@ -469,5 +476,35 @@ mod tests {
         assert_eq!(select_lang(None, None, None, None), Lang::En);
         assert_eq!(select_lang(Some("de"), None, None, Some("tr_TR")), Lang::Tr);
         assert_eq!(select_lang(None, None, None, Some("en_US.UTF-8")), Lang::En);
+    }
+
+    #[test]
+    fn zero_token_recommendation_is_marked_and_kept_out_of_top() {
+        let mut php = Item {
+            id: "mcp:php-docs".into(),
+            kind: Kind::McpServer,
+            name: "php-docs".into(),
+            origin: Origin::User,
+            enabled: true,
+            fixed_tokens: 0,
+            deferred: false,
+            toggle: Toggle::McpSetting,
+            locked: false,
+            children: Vec::new(),
+            description: String::new(),
+        };
+        php.toggle = Toggle::McpSetting;
+        let traits = ProjectTraits {
+            languages: ["rust".to_string()].into_iter().collect(),
+            markers: Default::default(),
+        };
+        let r = build(&[php], &traits, Vec::new(), None);
+        assert_eq!(r.recommendations.len(), 1);
+        assert!(r.top.is_empty());
+        assert_eq!(r.savings, 0);
+        let out = render_text(&r, Lang::En);
+        assert!(out.contains("php-docs (MCP server): "), "{out}");
+        assert!(out.contains("[no measured saving]"), "{out}");
+        assert!(!out.contains("[≈0 tokens]"), "{out}");
     }
 }

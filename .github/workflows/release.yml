@@ -23,8 +23,19 @@ env:
   MAX_BYTES: "3145728"
 
 jobs:
+  test:
+    name: Test (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace --locked --no-fail-fast
+
   build:
     name: Build ${{ matrix.dir }}
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -63,6 +74,9 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          # Windows: link the C runtime statically so the binary runs without
+          # the Visual C++ redistributable.
+          RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
         run: cargo build --release --locked --target "$TARGET" -p contextdiet
 
       - name: Check size (at most 3 MB)
@@ -117,17 +131,25 @@ jobs:
           cp "${dist}/bin-windows-x64/contextdiet.exe" plugin/bin/windows-x64/contextdiet.exe
           ls -l plugin/bin/*/
 
-      - name: Update the release branch (one commit, tag tree plus binaries)
+      - name: Update the release branch (minimal orphan tree, one commit)
         shell: bash
         run: |
           set -eu
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan release-build
-          # A workflow token may not create or change workflow files, and the
-          # plugin does not need them.
-          git rm -r -q --cached .github/workflows
-          git add -A
+          # Start from an empty index: nothing from the tag tree may leak in
+          # (a workflow token cannot push anything under .github/workflows).
+          git rm -r -q -f --cached . >/dev/null
+          git add -f plugin LICENSE README.md README.tr.md
+          for d in linux-x64 linux-arm64 macos-x64 macos-arm64; do
+            git update-index --chmod=+x "plugin/bin/${d}/contextdiet"
+          done
+          git update-index --chmod=+x plugin/bin/cdiet
+          if git ls-files | grep -q '^\.github/'; then
+            echo "::error::release tree must not contain .github"
+            exit 1
+          fi
           git commit -q -m "release ${VERSION}: plugin tree with prebuilt binaries"
           git push --force origin HEAD:refs/heads/release
 

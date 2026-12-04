@@ -281,9 +281,20 @@ mod tests {
     }
 
     #[test]
+    fn backup_of_invalid_path_is_error_not_none_on_every_os() {
+        // A NUL byte makes metadata fail with InvalidInput on Unix and Windows
+        // alike; that must not be mistaken for "does not exist".
+        let d = tempfile::tempdir().unwrap();
+        let r = backup(&d.path().join("bad\0name.json"), &d.path().join("bk"));
+        assert!(r.is_err(), "{r:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn backup_of_unreadable_metadata_is_error_not_none() {
-        // A path component that is a file makes metadata fail with NotADirectory,
-        // which must not be mistaken for "does not exist".
+        // A path component that is a file makes metadata fail with NotADirectory
+        // on Unix (Windows reports NotFound), which must not be mistaken for
+        // "does not exist".
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("file");
         std::fs::write(&f, "x").unwrap();

@@ -37,7 +37,7 @@ jobs:
 
       - name: Test
         shell: bash
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Launcher syntax (sh -n)
         if: runner.os == 'Linux'

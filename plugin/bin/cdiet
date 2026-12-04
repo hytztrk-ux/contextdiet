@@ -1,7 +1,7 @@
 #!/bin/sh
 # ContextDiet launcher: runs the prebuilt binary that matches this machine.
 # Hooks must never break a session, so a missing binary is silent for `hook`.
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 ext=""
 case "$(uname -s)" in
 Linux) os=linux ;;
