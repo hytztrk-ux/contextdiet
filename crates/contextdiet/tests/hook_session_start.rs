@@ -131,7 +131,7 @@ fn next_day_warns_again_and_changed_set_warns_same_day() {
     );
     let m = message(&e.hook("2026-12-04", &e.start_json()));
     assert!(m.contains("turning off 2 unused items"), "{m}");
-    assert!(m.ends_with("(1 new items)"), "{m}");
+    assert!(m.ends_with("(1 new item)"), "{m}");
     assert_eq!(out(&e.hook("2026-12-04", &e.start_json())), "");
     // Next day, same set: warned again, without the new-items note.
     let m = message(&e.hook("2026-12-05", &e.start_json()));
@@ -182,7 +182,7 @@ fn config_get_set() {
     let all = out(&e.run(&["config", "get"]));
     assert_eq!(
         all,
-        "compact_threshold = 60\ntask_done_min = 25\nwarn_min_savings = 2000\nprofile_model = sonnet\nlang = auto\n"
+        "compact_threshold = 60\ntask_done_min = 25\nwarn_min_savings = 2000\ncontext_window = 200000\nprofile_model = sonnet\nlang = auto\n"
     );
     assert!(
         e.run(&["config", "set", "compact_threshold", "70"])

@@ -9,6 +9,7 @@ mod report;
 mod rules;
 mod settings;
 mod state;
+mod transcript;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -250,8 +251,7 @@ fn main() -> ExitCode {
         Command::Hook { event } => {
             match event {
                 HookEvent::SessionStart => hook::session_start(),
-                // No Stop behaviour yet; hooks never fail the session.
-                HookEvent::Stop => {}
+                HookEvent::Stop => hook::stop(),
             }
             ExitCode::SUCCESS
         }

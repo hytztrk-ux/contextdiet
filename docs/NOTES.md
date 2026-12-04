@@ -161,3 +161,13 @@ DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path)
 - Verification line (spec 8.4) NOT implemented: F7 marks transcript shape (skill listing, usage fields) UNVERIFIED, so a transcript check would be a guess. The only certain half (a plugin from `last-apply.json` re-enabled in settings means stay silent) yields no output, so there is no code for it either. Revisit after a real jsonl is inspected.
 - Undo without a backup first copies the current file to a `.bak` and does not write at all when nothing of ours is left in it.
 - Applying over a pending `last-apply.json` prints a one-line notice; the old backup file is kept.
+
+## Task 7 transcript/stop notes
+Controller rulings (resolve F7 UNVERIFIED items), to be confirmed on a real Claude Code in Task 10:
+- Transcript = JSONL. Context fill = input + cache_creation_input + cache_read_input + output tokens of the LAST non-sidechain (`isSidechain` true skipped) line with a `message.usage` object; missing fields 0; bad lines skipped, never panic.
+- Window is not in the transcript: config `context_window` (default 200000, 50000..=2000000, `config set`). Percent = floor(tokens*100/window), capped at 100. "≈X cheaper" X = tokens minus 15% of window (min 0).
+- Only the last 256 KiB is read (first partial line dropped when not at offset 0; an unparseable last line is skipped). `transcript::read_tail(path, window)` takes the window as a parameter (config lives in hook.rs).
+- `task_finished`: after the last user-typed line in the tail (string content or a `text` block), any of: TodoWrite with all todos completed (non-empty) or TaskUpdate status completed; Bash `git commit`/`gh pr create` or `cargo test|npm test|pnpm test|yarn test|pytest|go test` with a matching non-error tool_result. Sidechain lines ignored.
+- Stop output reuses `hook::emit_user_message` (systemMessage channel, F3/D-F3, Stop rendering still UNVERIFIED). Silent when nothing to say; always exit 0.
+- Session flags in `<data>/sessions/<fnv(session_id or transcript path)>.json`; files older than 14 days pruned best-effort on every stop. Threshold warning wins over the task-done suggestion in one call; each fires at most once per session (so both can fire across two calls).
+- "(N new items)" suffix now "1 new item" in English (Turkish "yeni öğe" has no plural).
