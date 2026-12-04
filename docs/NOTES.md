@@ -137,3 +137,10 @@ DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path)
 - Item ids: `skill:<n>` (user), `skill:project:<n>`, `skill:<pluginid>:<n>`, `plugin:<id>`, `mcp:<n>`, `mcp:plugin:<plugin>:<n>`, `memory:<path>`.
 - `ClaudePaths::claude_json()` = `<user_dir parent>/.claude.json`. `inventory::collect_with_managed` takes an injectable managed-settings dir (tests).
 - Test fixtures: `crates/contextdiet/tests/common/mod.rs`, included via `#[path]` (crate is bin-only).
+
+## Task 4 scan notes
+- `Item.description` (new): skill descriptions (plugin = children joined); rules match name+description as whole words. `go`/`next` only as name words (plus `golang`, `go.mod`).
+- `rules::recommend` gives `Disable` only to enabled, unlocked, switchable items; `rules::raw_verdict` ignores that gate (used for the "cannot be disabled" list). Reason keys: `needs-<family>`, `language-present`, `memory`, `unsure`, `already-off`, `cannot-disable`.
+- Totals count enabled plugins + non-plugin skills + MCP + memory; plugin child skills are never counted separately.
+- `scan --json` fields: `total_fixed`, `savings` (numbers); `by_kind` {plugin|skill|mcp|memory: {count, tokens}}; `top` [{id,name,kind,fixed_tokens}] (max 5); `recommendations` and `cannot_disable` [{id,name,kind,verdict,reason,fixed_tokens,toggle}] (toggle: plugin_setting|skill_override|mcp_setting|none); `unsure` (count); `problems` [string]; `traits` {languages:[...], markers:[...]}.
+- Language: `CONTEXTDIET_LANG` en|tr, else first non-empty of LC_ALL, LC_MESSAGES, LANG decides (tr* = Turkish). `report::select_lang` is pure.

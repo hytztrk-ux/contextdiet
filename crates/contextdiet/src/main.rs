@@ -1,16 +1,15 @@
-// Library-style modules are consumed by later tasks.
-#[allow(dead_code)]
+// Modules not yet used by a command keep `allow(dead_code)` until later tasks.
 mod estimate;
-#[allow(dead_code)]
 mod inventory;
 #[allow(dead_code)]
 mod jsonfile;
-#[allow(dead_code)]
 mod paths;
-#[allow(dead_code)]
+mod report;
+mod rules;
 mod settings;
 
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -23,7 +22,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Scan installed skills, plugins and MCP servers and estimate their token cost
-    Scan,
+    Scan {
+        /// Project directory (default: current directory)
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+        /// Print machine-readable JSON instead of text
+        #[arg(long)]
+        json: bool,
+    },
     /// Apply a diet to the project settings
     Apply,
     /// Undo the last applied diet
@@ -56,8 +62,31 @@ enum HookEvent {
     Stop,
 }
 
+fn scan(project: Option<PathBuf>, json: bool) -> ExitCode {
+    let paths = paths::ClaudePaths::discover(project.as_deref());
+    let settings = settings::Settings::load(&paths);
+    let items = inventory::collect(&paths, &settings);
+    let traits = rules::detect(&paths.project_dir);
+    let problems = settings
+        .problems()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let report = report::build(&items, &traits, problems);
+    if json {
+        println!("{}", report::render_json(&report));
+    } else {
+        print!("{}", report::render_text(&report, report::Lang::from_env()));
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
-    let _cli = Cli::parse();
-    eprintln!("contextdiet: not implemented");
-    ExitCode::from(2)
+    match Cli::parse().command {
+        Command::Scan { project, json } => scan(project, json),
+        _ => {
+            eprintln!("contextdiet: not implemented");
+            ExitCode::from(2)
+        }
+    }
 }

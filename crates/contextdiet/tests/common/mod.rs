@@ -58,3 +58,18 @@ impl Fx {
 pub fn skill_md(name: &str, desc: &str) -> String {
     format!("---\nname: {name}\ndescription: {desc}\n---\nBody text.\n")
 }
+
+/// Install a plugin the way the inventory discovers it: manifest + skills under
+/// the plugin cache, plus an `enabledPlugins` entry in user settings merged by
+/// the caller. Returns nothing; `id` is `<name>@<marketplace>`.
+pub fn add_plugin(fx: &Fx, id: &str, skills: &[(&str, &str)]) {
+    let (name, mk) = id.split_once('@').unwrap();
+    let root = format!("plugins/cache/{mk}/{name}/1.0.0");
+    fx.write_user(
+        &format!("{root}/.claude-plugin/plugin.json"),
+        format!(r#"{{"name":"{name}"}}"#),
+    );
+    for (n, d) in skills {
+        fx.write_user(&format!("{root}/skills/{n}/SKILL.md"), skill_md(n, d));
+    }
+}

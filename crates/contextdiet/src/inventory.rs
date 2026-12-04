@@ -46,6 +46,8 @@ pub struct Item {
     pub toggle: Toggle,
     pub locked: bool,
     pub children: Vec<String>,
+    /// Free text the rules match against (skill descriptions); may be empty.
+    pub description: String,
 }
 
 pub fn collect(paths: &ClaudePaths, settings: &Settings) -> Vec<Item> {
@@ -146,6 +148,7 @@ fn collect_memory(paths: &ClaudePaths, items: &mut Vec<Item>) {
             toggle: Toggle::None,
             locked: false,
             children: Vec::new(),
+            description: String::new(),
         });
     }
 }
@@ -154,6 +157,7 @@ fn collect_memory(paths: &ClaudePaths, items: &mut Vec<Item>) {
 
 struct SkillInfo {
     name: String,
+    description: String,
     /// Tokens of name + description (0 when not model-invocable).
     tokens: u64,
     name_tokens: u64,
@@ -196,6 +200,7 @@ fn scan_skills(dir: &Path) -> Vec<SkillInfo> {
             name_tokens: estimate_tokens(&name),
             tokens: if invocable { full } else { 0 },
             invocable,
+            description: desc.to_string(),
             name,
         });
     }
@@ -255,6 +260,7 @@ fn collect_user_and_project_skills(
                 toggle: Toggle::SkillOverride,
                 locked: false,
                 children: Vec::new(),
+                description: s.description,
             });
         }
     }
@@ -449,12 +455,14 @@ fn collect_plugins(
         let mut children = Vec::new();
         let mut total = 0;
         let mut skill_items = Vec::new();
+        let mut descriptions: Vec<String> = Vec::new();
         for s in scan_skills(&p.root.join("skills")) {
             let id = format!("skill:{}:{}", p.id, s.name);
             if children.contains(&id) {
                 continue;
             }
             total += s.tokens;
+            descriptions.push(s.description.clone());
             children.push(id.clone());
             skill_items.push(Item {
                 id,
@@ -467,6 +475,7 @@ fn collect_plugins(
                 toggle: Toggle::None,
                 locked: false,
                 children: Vec::new(),
+                description: s.description,
             });
         }
         items.push(Item {
@@ -480,6 +489,7 @@ fn collect_plugins(
             toggle: Toggle::PluginSetting,
             locked,
             children,
+            description: descriptions.join(" "),
         });
         items.extend(skill_items);
         for server in mcp_server_names(&p.root.join(".mcp.json")) {
@@ -509,6 +519,7 @@ fn mcp_item(id: String, name: String, origin: Origin, enabled: bool, toggle: Tog
         toggle,
         locked: false,
         children: Vec::new(),
+        description: String::new(),
     }
 }
 
