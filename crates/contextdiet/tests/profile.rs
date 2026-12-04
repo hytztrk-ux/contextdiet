@@ -11,7 +11,7 @@ fn run(fx: &Fx, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_contextdiet"))
         .args(args)
         .env("CLAUDE_CONFIG_DIR", &fx.user_dir)
-        .env_remove("CLAUDE_PLUGIN_DATA")
+        .env_remove("CONTEXTDIET_DATA_DIR")
         .env("HOME", fx.root())
         .env("USERPROFILE", fx.root())
         .env("CONTEXTDIET_LANG", "en")

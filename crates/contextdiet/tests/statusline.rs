@@ -10,7 +10,7 @@ fn run(fx: &Fx, stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_contextdiet"))
         .arg("statusline")
         .env("CLAUDE_CONFIG_DIR", &fx.user_dir)
-        .env("CLAUDE_PLUGIN_DATA", fx.root().join("plugin-data"))
+        .env("CONTEXTDIET_DATA_DIR", fx.root().join("plugin-data"))
         .env("HOME", fx.root())
         .env("USERPROFILE", fx.root())
         .env("CONTEXTDIET_LANG", "en")
@@ -89,4 +89,18 @@ fn garbage_stdin_never_fails() {
         assert!(!text(&o).contains("ctx"), "{input:?}");
         assert!(o.stderr.is_empty(), "{input:?}");
     }
+}
+
+#[test]
+fn remembers_window_size_in_the_data_dir() {
+    let fx = fixture();
+    let data = fx.root().join("plugin-data");
+    assert!(!data.join("window.json").exists());
+    run(&fx, &stdin_json(&fx, 1000));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(data.join("window.json")).unwrap()).unwrap();
+    assert_eq!(v["context_window_size"], 200_000);
+    // No size in the input leaves the saved value alone.
+    run(&fx, "{}");
+    assert!(data.join("window.json").exists());
 }

@@ -21,6 +21,12 @@ pub fn emit_user_message(msg: &str) -> String {
     serde_json::json!({ "systemMessage": msg }).to_string()
 }
 
+/// One line to stdout; a closed pipe must not abort a hook.
+pub fn say(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// Days since 1970-01-01 to a proleptic Gregorian `YYYY-MM-DD`.
 pub fn civil_from_days(days: i64) -> String {
     let z = days + 719_468;
@@ -118,6 +124,7 @@ pub fn session_start_message(paths: &ClaudePaths, today: &str) -> Option<String>
 
     let key = state::project_key(&paths.project_dir);
     let mut st: ProjectState = state::load(&data_dir, &key);
+    st.known_items.sort();
     let new_items = if st.known_items.is_empty() {
         0
     } else {
@@ -126,7 +133,6 @@ pub fn session_start_message(paths: &ClaudePaths, today: &str) -> Option<String>
             .filter(|k| st.known_items.binary_search(k).is_err())
             .count()
     };
-    st.known_items.sort();
     let known_changed = st.known_items != known;
     st.known_items = known;
 
@@ -165,7 +171,7 @@ pub fn session_start() {
     let project = project_from_stdin(&raw);
     let paths = ClaudePaths::discover(Some(&project));
     if let Some(msg) = session_start_message(&paths, &today()) {
-        println!("{}", emit_user_message(&msg));
+        say(&emit_user_message(&msg));
     }
 }
 
@@ -179,6 +185,27 @@ fn group(n: u64, sep: char) -> String {
     parts.join(&sep.to_string())
 }
 
+/// `200k`, `1M`: the window size as people write it.
+fn window_label(window: u64) -> String {
+    if window >= 1_000_000 && window % 1_000_000 == 0 {
+        format!("{}M", window / 1_000_000)
+    } else if window >= 1000 {
+        format!("{}k", window / 1000)
+    } else {
+        window.to_string()
+    }
+}
+
+/// Window size the status line last saw, if any.
+pub fn saved_window(data_dir: &Path) -> Option<u64> {
+    crate::jsonfile::read(&data_dir.join("window.json"))
+        .ok()
+        .flatten()?
+        .get("context_window_size")?
+        .as_u64()
+        .filter(|w| *w > 0)
+}
+
 /// Threshold warning. X = tokens above an assumed post-compact size of 15%
 /// of the window.
 pub fn threshold_text(usage: &Usage, lang: Lang) -> String {
@@ -188,11 +215,13 @@ pub fn threshold_text(usage: &Usage, lang: Lang) -> String {
     let pct = usage.percent();
     match lang {
         Lang::En => format!(
-            "ContextDiet: context is at {pct}% — /compact now makes every following message ≈{} tokens cheaper",
+            "ContextDiet: context is at ≈{pct}% of {} — /compact now makes every following message ≈{} tokens cheaper",
+            window_label(usage.window),
             group(saved, ',')
         ),
         Lang::Tr => format!(
-            "ContextDiet: bağlam %{pct} dolu — şimdi /compact yapmak sonraki her mesajı ≈{} token daha ucuz yapar",
+            "ContextDiet: bağlam ≈%{pct} dolu ({} pencere) — şimdi /compact yapmak sonraki her mesajı ≈{} token daha ucuz yapar",
+            window_label(usage.window),
             group(saved, '.')
         ),
     }
@@ -209,7 +238,10 @@ pub fn task_done_text(lang: Lang) -> String {
 /// the threshold warning wins when both would fire.
 pub fn stop_message(data_dir: &Path, session_key: &str, transcript: &Path) -> Option<String> {
     let cfg = Config::load(data_dir);
-    let usage = transcript::read_tail(transcript, cfg.context_window)?;
+    let usage = transcript::read_tail(
+        transcript,
+        saved_window(data_dir).unwrap_or(cfg.context_window),
+    )?;
     let pct = usage.percent();
     let mut st = state::load_session(data_dir, session_key);
     let lang = config::effective_lang(data_dir);
@@ -245,7 +277,7 @@ pub fn stop() {
     let data_dir = paths.data_dir();
     state::prune_sessions(&data_dir);
     if let Some(msg) = stop_message(&data_dir, key, Path::new(transcript)) {
-        println!("{}", emit_user_message(&msg));
+        say(&emit_user_message(&msg));
     }
 }
 
@@ -293,9 +325,9 @@ mod tests {
         };
         assert_eq!(
             threshold_text(&u, Lang::En),
-            "ContextDiet: context is at 65% — /compact now makes every following message ≈100,000 tokens cheaper"
+            "ContextDiet: context is at ≈65% of 200k — /compact now makes every following message ≈100,000 tokens cheaper"
         );
-        assert!(threshold_text(&u, Lang::Tr).contains("%65 dolu"));
+        assert!(threshold_text(&u, Lang::Tr).contains("≈%65 dolu (200k pencere)"));
         assert!(threshold_text(&u, Lang::Tr).contains("≈100.000 token"));
         let tiny = Usage {
             context_tokens: 100,

@@ -19,6 +19,8 @@ pub struct Input {
     /// Context fill, floor(total_input_tokens * 100 / context_window_size).
     pub percent: Option<u64>,
     pub dir: Option<PathBuf>,
+    /// `context_window.context_window_size`, whole tokens.
+    pub window: Option<u64>,
 }
 
 fn number(v: Option<&Value>) -> Option<f64> {
@@ -50,7 +52,11 @@ pub fn parse(raw: &str) -> Input {
     let dir = text(&["cwd"])
         .or_else(|| text(&["workspace", "current_dir"]))
         .or_else(|| text(&["workspace", "project_dir"]));
-    Input { percent, dir }
+    Input {
+        percent,
+        dir,
+        window: size.map(|s| s as u64),
+    }
 }
 
 /// `≈850` below a thousand, otherwise `≈12.4k` (one decimal, rounded).
@@ -90,15 +96,31 @@ fn fixed_tokens(paths: &ClaudePaths) -> u64 {
     report::build(&items, &traits, Vec::new(), profile.as_ref()).total_fixed
 }
 
+/// Persist the last seen window size for `hook stop`; best effort, and only
+/// rewritten when it changed.
+fn remember_window(data_dir: &std::path::Path, window: u64) {
+    if crate::hook::saved_window(data_dir) == Some(window) {
+        return;
+    }
+    let _ = crate::jsonfile::write_atomic(
+        &data_dir.join("window.json"),
+        &serde_json::json!({ "context_window_size": window }),
+    );
+}
+
 /// The whole command: stdin in, one line out, always exit 0.
 pub fn run() {
     let mut raw = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut raw);
     let input = parse(&raw);
     let paths = ClaudePaths::discover(input.dir.as_deref());
-    let cfg = Config::load(&paths.data_dir());
+    let data_dir = paths.data_dir();
+    if let Some(w) = input.window {
+        remember_window(&data_dir, w);
+    }
+    let cfg = Config::load(&data_dir);
     let fixed = Some(fixed_tokens(&paths));
-    println!("{}", line(input.percent, fixed, cfg.compact_threshold));
+    crate::hook::say(&line(input.percent, fixed, cfg.compact_threshold));
 }
 
 #[cfg(test)]

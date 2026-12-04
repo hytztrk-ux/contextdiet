@@ -35,15 +35,18 @@ impl ClaudePaths {
 }
 
 impl ClaudePaths {
-    /// `$CLAUDE_PLUGIN_DATA` if set and non-empty, else `<user_dir>/contextdiet`.
+    /// One deterministic folder for every mode: `<user_dir>/contextdiet`.
+    /// `$CLAUDE_PLUGIN_DATA` is deliberately ignored (hooks get it, commands
+    /// run from the Bash tool do not, so settings would never reach hooks).
+    /// `$CONTEXTDIET_DATA_DIR` is a test-only override.
     /// Not created here; writers create it lazily.
     pub fn data_dir(&self) -> PathBuf {
-        resolve_data_dir(std::env::var_os("CLAUDE_PLUGIN_DATA"), &self.user_dir)
+        resolve_data_dir(std::env::var_os("CONTEXTDIET_DATA_DIR"), &self.user_dir)
     }
 }
 
-fn resolve_data_dir(plugin_data: Option<OsString>, user_dir: &Path) -> PathBuf {
-    match plugin_data.filter(|d| !d.is_empty()) {
+fn resolve_data_dir(override_dir: Option<OsString>, user_dir: &Path) -> PathBuf {
+    match override_dir.filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => user_dir.join("contextdiet"),
     }
@@ -149,6 +152,20 @@ mod tests {
         );
         assert_eq!(
             resolve_data_dir(None, u),
+            PathBuf::from("/h/.claude/contextdiet")
+        );
+    }
+
+    #[test]
+    fn plugin_data_env_is_ignored() {
+        let paths = ClaudePaths {
+            user_dir: PathBuf::from("/h/.claude"),
+            project_dir: PathBuf::from("p"),
+        };
+        // data_dir reads only CONTEXTDIET_DATA_DIR; the pure resolver has no
+        // notion of CLAUDE_PLUGIN_DATA at all.
+        assert_eq!(
+            resolve_data_dir(None, &paths.user_dir),
             PathBuf::from("/h/.claude/contextdiet")
         );
     }

@@ -39,7 +39,7 @@ impl Env {
         let mut c = Command::new(env!("CARGO_BIN_EXE_contextdiet"));
         c.args(args)
             .env("CLAUDE_CONFIG_DIR", &self.fx.user_dir)
-            .env("CLAUDE_PLUGIN_DATA", &self.data)
+            .env("CONTEXTDIET_DATA_DIR", &self.data)
             .env("HOME", self.fx.root())
             .env("USERPROFILE", self.fx.root())
             .env("CONTEXTDIET_LANG", "en")

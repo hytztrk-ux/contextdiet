@@ -29,7 +29,7 @@ impl Env {
         let mut c = Command::new(env!("CARGO_BIN_EXE_contextdiet"));
         c.args(args)
             .env("CLAUDE_CONFIG_DIR", self.root.path().join("claude"))
-            .env("CLAUDE_PLUGIN_DATA", self.data())
+            .env("CONTEXTDIET_DATA_DIR", self.data())
             .env("HOME", self.root.path())
             .env("USERPROFILE", self.root.path())
             .env("CONTEXTDIET_LANG", self.lang)
@@ -109,11 +109,11 @@ fn threshold_boundary_warns_once() {
     e.at(60, &[]);
     assert_eq!(
         message(&e.stop("s")),
-        "ContextDiet: context is at 60% — /compact now makes every following message ≈90,000 tokens cheaper"
+        "ContextDiet: context is at ≈60% of 200k — /compact now makes every following message ≈90,000 tokens cheaper"
     );
     assert_eq!(out(&e.stop("s")), "");
     // A different session warns again.
-    assert!(message(&e.stop("other")).contains("context is at 60%"));
+    assert!(message(&e.stop("other")).contains("context is at ≈60% of 200k"));
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn task_finished_suggests_once_above_min() {
 fn threshold_wins_then_task_done_can_still_fire_once() {
     let e = Env::new();
     e.at(70, &commit());
-    assert!(message(&e.stop("s")).contains("context is at 70%"));
+    assert!(message(&e.stop("s")).contains("context is at ≈70% of 200k"));
     assert!(message(&e.stop("s")).contains("task looks finished"));
     assert_eq!(out(&e.stop("s")), "");
 }
@@ -152,8 +152,45 @@ fn config_context_window_changes_percent() {
     );
     e.at(30, &[]); // 60000 tokens of a 100k window
     let m = message(&e.stop("s"));
-    assert!(m.contains("context is at 60%"), "{m}");
+    assert!(m.contains("context is at ≈60% of 100k"), "{m}");
     assert!(m.contains("≈45,000 tokens"), "{m}");
+}
+
+#[test]
+fn saved_status_line_window_beats_config() {
+    let e = Env::new();
+    std::fs::create_dir_all(e.data()).unwrap();
+    std::fs::write(
+        e.data().join("window.json"),
+        r#"{"context_window_size":1000000}"#,
+    )
+    .unwrap();
+    e.at(30, &[]); // 60000 tokens of a 1M window is 6%: silent
+    assert_eq!(out(&e.stop("s")), "");
+    std::fs::write(
+        e.data().join("window.json"),
+        r#"{"context_window_size":100000}"#,
+    )
+    .unwrap();
+    let m = message(&e.stop("s"));
+    assert!(m.contains("context is at ≈60% of 100k"), "{m}");
+}
+
+#[test]
+fn bad_arguments_under_hook_exit_zero_silently() {
+    let e = Env::new();
+    for args in [
+        &["hook", "stop", "--bogus"][..],
+        &["hook", "nope"],
+        &["hook"],
+        &["statusline", "--x"],
+    ] {
+        let o = e.cmd(args).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        assert!(o.stdout.is_empty() && o.stderr.is_empty(), "{args:?}");
+    }
+    let o = e.cmd(&["bogus"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
 }
 
 #[test]
@@ -184,6 +221,6 @@ fn turkish_output() {
     let m = message(&e.stop("s"));
     assert_eq!(
         m,
-        "ContextDiet: bağlam %65 dolu — şimdi /compact yapmak sonraki her mesajı ≈100.000 token daha ucuz yapar"
+        "ContextDiet: bağlam ≈%65 dolu (200k pencere) — şimdi /compact yapmak sonraki her mesajı ≈100.000 token daha ucuz yapar"
     );
 }
