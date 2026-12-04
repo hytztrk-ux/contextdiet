@@ -462,7 +462,7 @@ fn collect_plugins(
                 continue;
             }
             total += s.tokens;
-            descriptions.push(s.description.clone());
+            descriptions.push(s.description.replace('\n', " "));
             children.push(id.clone());
             skill_items.push(Item {
                 id,
@@ -489,7 +489,8 @@ fn collect_plugins(
             toggle: Toggle::PluginSetting,
             locked,
             children,
-            description: descriptions.join(" "),
+            // One line per child skill, in child order; the rules count per skill.
+            description: descriptions.join("\n"),
         });
         items.extend(skill_items);
         for server in mcp_server_names(&p.root.join(".mcp.json")) {

@@ -34,6 +34,22 @@ const MANIFESTS: &[(&str, &str)] = &[
     ("pom.xml", "java"),
     ("build.gradle", "java"),
     ("Package.swift", "swift"),
+    ("setup.py", "python"),
+    ("Pipfile", "python"),
+    ("setup.cfg", "python"),
+    ("build.gradle.kts", "java"),
+    ("settings.gradle", "java"),
+    ("settings.gradle.kts", "java"),
+    ("deno.json", "javascript"),
+];
+
+/// Manifests recognised by extension: (extension, language). `.xcodeproj` is
+/// a directory on disk, the others are files.
+const MANIFEST_EXTENSIONS: &[(&str, &str)] = &[
+    (".csproj", "dotnet"),
+    (".fsproj", "dotnet"),
+    (".sln", "dotnet"),
+    (".xcodeproj", "swift"),
 ];
 
 /// Look at manifest files in the project root and one directory level down.
@@ -55,14 +71,17 @@ pub fn detect(project_dir: &Path) -> ProjectTraits {
         };
         for e in rd.filter_map(Result::ok) {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !e.path().is_file() {
-                continue;
-            }
+            let is_file = e.path().is_file();
             let lang = MANIFESTS
                 .iter()
-                .find(|(f, _)| *f == name)
+                .find(|(f, _)| is_file && *f == name)
                 .map(|(_, l)| *l)
-                .or_else(|| name.ends_with(".csproj").then_some("dotnet"));
+                .or_else(|| {
+                    MANIFEST_EXTENSIONS
+                        .iter()
+                        .find(|(ext, _)| name.ends_with(ext) && (is_file || *ext == ".xcodeproj"))
+                        .map(|(_, l)| *l)
+                });
             if let Some(l) = lang {
                 t.languages.insert(l.to_string());
                 t.markers.insert(name);
@@ -76,7 +95,7 @@ struct Family {
     key: &'static str,
     /// Reason key when the family is absent from the project.
     needs: &'static str,
-    /// Whole-word aliases matched in name or description.
+    /// Unambiguous whole-word aliases matched in name or description.
     words: &'static [&'static str],
     /// Ambiguous aliases matched only as whole words of the name.
     name_words: &'static [&'static str],
@@ -86,20 +105,20 @@ const FAMILIES: &[Family] = &[
     Family {
         key: "rust",
         needs: "needs-rust",
-        words: &["rust", "rustc", "cargo", "rustup"],
-        name_words: &[],
+        words: &["rust", "rustc", "rustup"],
+        name_words: &["cargo"],
     },
     Family {
         key: "php",
         needs: "needs-php",
-        words: &["php", "laravel", "composer", "symfony"],
-        name_words: &[],
+        words: &["php", "laravel", "symfony"],
+        name_words: &["composer"],
     },
     Family {
         key: "python",
         needs: "needs-python",
-        words: &["python", "django", "pip", "pytest", "flask"],
-        name_words: &[],
+        words: &["python", "django", "pytest"],
+        name_words: &["pip", "flask"],
     },
     Family {
         key: "typescript",
@@ -110,8 +129,8 @@ const FAMILIES: &[Family] = &[
     Family {
         key: "javascript",
         needs: "needs-javascript",
-        words: &["javascript", "node", "nodejs", "npm", "react", "nextjs"],
-        name_words: &["next"],
+        words: &["javascript", "nodejs", "npm", "nextjs"],
+        name_words: &["node", "react", "next"],
     },
     Family {
         key: "go",
@@ -128,8 +147,8 @@ const FAMILIES: &[Family] = &[
     Family {
         key: "swift",
         needs: "needs-swift",
-        words: &["swift", "swiftui"],
-        name_words: &[],
+        words: &["swiftui"],
+        name_words: &["swift"],
     },
     Family {
         key: "dotnet",
@@ -157,11 +176,12 @@ fn contains_token(hay: &str, needle: &str) -> bool {
     })
 }
 
-/// Language families the item's name or description names.
-fn named_families(item: &Item) -> Vec<&'static Family> {
-    let name_words = words(&item.name);
-    let desc_words = words(&item.description);
-    let lower = format!("{} {}", item.name, item.description).to_lowercase();
+/// Language families a name and description name. Ambiguous English words
+/// (`react`, `node`, `go`, ...) count only in the name.
+fn text_families(name: &str, description: &str) -> Vec<&'static Family> {
+    let name_words = words(name);
+    let desc_words = words(description);
+    let lower = format!("{name} {description}").to_lowercase();
     FAMILIES
         .iter()
         .filter(|f| {
@@ -183,6 +203,44 @@ fn named_families(item: &Item) -> Vec<&'static Family> {
         .collect()
 }
 
+/// Language families the item names. A plugin counts a language only when
+/// its own name has it or more than half of its skills (name or description)
+/// do; one passing mention among many skills proves nothing.
+fn named_families(item: &Item) -> Vec<&'static Family> {
+    if item.kind != Kind::Plugin {
+        return text_families(&item.name, &item.description);
+    }
+    let mut out = text_families(&item.name, "");
+    let descs: Vec<&str> = item.description.split('\n').collect();
+    let total = item.children.len();
+    if total == 0 {
+        return out;
+    }
+    let prefix = match &item.origin {
+        crate::inventory::Origin::Plugin(id) => format!("skill:{id}:"),
+        _ => String::new(),
+    };
+    let per_child: Vec<Vec<&'static Family>> = item
+        .children
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            let name = id.strip_prefix(&prefix).unwrap_or(id);
+            text_families(name, descs.get(n).copied().unwrap_or(""))
+        })
+        .collect();
+    for f in FAMILIES {
+        let hits = per_child
+            .iter()
+            .filter(|fs| fs.iter().any(|x| x.key == f.key))
+            .count();
+        if hits * 2 > total && !out.iter().any(|x| x.key == f.key) {
+            out.push(f);
+        }
+    }
+    out
+}
+
 fn present(key: &str, traits: &ProjectTraits) -> bool {
     traits.languages.contains(key)
         || (key == "javascript" && traits.languages.contains("typescript"))
@@ -199,6 +257,10 @@ pub fn raw_verdict(item: &Item, traits: &ProjectTraits) -> (Verdict, &'static st
     }
     if fams.iter().any(|f| present(f.key, traits)) {
         return (Verdict::Keep, "language-present");
+    }
+    // Nothing detected: an empty or unrecognised project proves no absence.
+    if traits.languages.is_empty() {
+        return (Verdict::Unsure, "unsure");
     }
     (Verdict::Disable, fams[0].needs)
 }
@@ -426,11 +488,11 @@ mod tests {
     #[test]
     fn aliases_and_dotnet() {
         assert_eq!(
-            v(&item(Kind::Skill, "x", "uses cargo"), &["php"]),
+            v(&item(Kind::Skill, "x", "uses rustc"), &["php"]),
             Verdict::Disable
         );
         assert_eq!(
-            v(&item(Kind::Skill, "x", "uses cargo"), &["rust"]),
+            v(&item(Kind::Skill, "x", "uses rustc"), &["rust"]),
             Verdict::Keep
         );
         assert_eq!(
@@ -457,6 +519,90 @@ mod tests {
             v(&item(Kind::Skill, "next-app", ""), &["rust"]),
             Verdict::Disable
         );
+    }
+
+    #[test]
+    fn ambiguous_words_count_in_names_only() {
+        for w in [
+            "react", "node", "swift", "composer", "cargo", "pip", "flask", "go", "next",
+        ] {
+            let desc = format!("works with {w} sometimes");
+            assert_eq!(
+                v(&item(Kind::Skill, "helper", &desc), &["haskell"]),
+                Verdict::Unsure,
+                "{w} in a description"
+            );
+            assert_eq!(
+                v(&item(Kind::Skill, &format!("{w}-tools"), ""), &["haskell"]),
+                Verdict::Disable,
+                "{w} in a name"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_project_recommends_nothing() {
+        let php = item(Kind::Skill, "php-style", "Write PHP");
+        assert_eq!(v(&php, &[]), Verdict::Unsure);
+    }
+
+    fn plugin(name: &str, skills: &[(&str, &str)]) -> Item {
+        let mut p = item(Kind::Plugin, name, "");
+        p.origin = Origin::Plugin(format!("{name}@m"));
+        p.children = skills
+            .iter()
+            .map(|(n, _)| format!("skill:{name}@m:{n}"))
+            .collect();
+        p.description = skills
+            .iter()
+            .map(|(_, d)| *d)
+            .collect::<Vec<_>>()
+            .join("\n");
+        p
+    }
+
+    #[test]
+    fn plugin_language_needs_name_or_majority_of_skills() {
+        // One passing mention among several skills: not a language plugin.
+        let terminal = plugin(
+            "terminal",
+            &[
+                ("shell", "Run commands"),
+                ("repl", "Python/Node REPLs and shells"),
+                ("ssh", "Remote machines"),
+            ],
+        );
+        assert_eq!(v(&terminal, &["rust"]), Verdict::Unsure);
+        // Named in the plugin name.
+        let py = plugin("python-tools", &[("a", "x"), ("b", "y")]);
+        assert_eq!(v(&py, &["rust"]), Verdict::Disable);
+        // Majority of skills.
+        let most = plugin(
+            "tools",
+            &[("a", "PHP linting"), ("b", "PHP tests"), ("c", "Other")],
+        );
+        assert_eq!(v(&most, &["rust"]), Verdict::Disable);
+        assert_eq!(v(&most, &["php"]), Verdict::Keep);
+    }
+
+    #[test]
+    fn detect_new_markers() {
+        let d = tempfile::tempdir().unwrap();
+        for f in [
+            "setup.py",
+            "Pipfile",
+            "build.gradle.kts",
+            "App.sln",
+            "deno.json",
+            "x.fsproj",
+        ] {
+            std::fs::write(d.path().join(f), "").unwrap();
+        }
+        std::fs::create_dir(d.path().join("App.xcodeproj")).unwrap();
+        let t = detect(d.path());
+        let langs: Vec<&str> = t.languages.iter().map(String::as_str).collect();
+        assert_eq!(langs, ["dotnet", "java", "javascript", "python", "swift"]);
+        assert!(t.markers.contains("App.xcodeproj"));
     }
 
     #[test]
