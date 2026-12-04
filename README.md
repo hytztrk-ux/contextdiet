@@ -30,6 +30,21 @@ without, turns it off only for this project, and reminds you to `/compact` at a 
 Nothing here is a promise of a specific saving: it depends entirely on what you have installed. See
 [Measured results](#measured-results).
 
+## Which one do I need?
+
+This repository ships two plugins, because Claude Code and the Claude app (chat and Cowork) can run
+different things.
+
+| You use | Install | What it does |
+|---------|---------|--------------|
+| Claude Code (terminal, IDE extensions, desktop Code tab) | `contextdiet` | Measures the fixed load, turns items off per project with an undo, warns, and offers a status line. |
+| The Claude app (chat and Cowork) | `contextdiet-app` | Explains a `/context` breakdown you paste and recommends what to turn off. You turn things off yourself. |
+
+The main plugin does not work in the Claude app: it ships executables, and per Anthropic's
+[platform support](https://claude.com/docs/plugins/platform-support) page a plugin with a top-level
+`bin/` directory cannot be installed in chat or Cowork (and hooks are ignored in chat). That is why
+the app companion is a separate, skill-only plugin. See [The Claude app companion](#the-claude-app-companion).
+
 ## Quick start
 
 Inside Claude Code, two commands:
@@ -221,9 +236,60 @@ Stored in `~/.claude/contextdiet` (`config.json`), the same folder for hooks and
 - Estimates, not measurements. Your real saving depends on your setup, and on a lean setup it can be
   small.
 
+## The Claude app companion
+
+`contextdiet-app` is a skill-only plugin for the Claude app (chat and Cowork). It has one skill,
+`context-diet`, which:
+
+- reads a `/context` breakdown that you paste,
+- says what is re-read on every turn,
+- lists what you can turn off, at most five suggestions, each with `≈` tokens per turn,
+- says when to compact or start a new chat, and offers a short handoff note for the new chat.
+
+**Install.**
+
+- In the Claude app: Customize > Plugins, add the GitHub repository `hytztrk-ux/contextdiet` as a
+  marketplace, then install `contextdiet-app`.
+- In Claude Code: `/plugin install contextdiet-app@contextdiet`.
+
+**Use.** Type `/context`, paste the output into the chat, and ask "what should I turn off?".
+
+**Limits.**
+
+- It runs only when you ask. It does not watch your session or warn you.
+- It cannot turn anything off. It only recommends; you change the settings yourself.
+- In the Claude app, plugins are added under Customize > Plugins and belong to your account, not to a
+  project, so what you turn off there applies account-wide.
+- It is new and has not been tested by real users yet. The maintainers have not verified the Claude
+  app install path, so the steps above may differ in your version of the app.
+
 ## Measured results
 
-Numbers are added after testing on a real setup.
+These are the only measurements so far, taken on the maintainer's own machine on 4 December 2026.
+They describe one setup and say nothing about yours.
+
+- **Claude Code 2.1.332 on Windows, one Rust project.** The fixed skill and plugin listing load was
+  ≈1,171 tokens per turn across 3 enabled plugins. 10 MCP servers were not measured. ContextDiet
+  recommended nothing to turn off, so the saving was ≈0.
+- **A `/context` breakdown of one long Claude app session (1M-context model).** 174.6k tokens per
+  turn: system prompt 73.4k (42%), loaded MCP tool definitions 40.7k (23%), messages 39.4k (23%),
+  skills 10.5k (6%, of which the maintainer's own plugins ≈5k), other system tools ≈10.5k (6%). A
+  further ≈82k of tool definitions were deferred and not in context.
+
+**Takeaway.** On this setup, skill listings were a small share. The large costs were the fixed system
+prompt, the loaded tool definitions, and above all the number of turns in a long session, because
+every turn re-reads everything. So the most useful parts of ContextDiet here are the compact and
+new-chat reminders and seeing where the load is, not switching plugins off. Results on other setups
+may differ; measure yours.
+
+## Roadmap
+
+Planned, not available yet. See
+[the v0.2 design](docs/superpowers/specs/2026-12-04-contextdiet-v0.2-design.md).
+
+- A usage breakdown from local session logs.
+- Live session cost in the status line.
+- Measurement of MCP tool definitions.
 
 ## How it works
 

@@ -30,6 +30,22 @@ yalnızca bu proje için kapatır ve doğru anda `/compact` yapmanızı hatırla
 Burada belirli bir tasarruf vaadi yok: sonuç tamamen sizde nelerin kurulu olduğuna bağlı.
 Bkz. [Ölçülen sonuçlar](#ölçülen-sonuçlar).
 
+## Hangisine ihtiyacım var?
+
+Bu depoda iki eklenti var, çünkü Claude Code ile Claude uygulaması (sohbet ve Cowork) aynı şeyleri
+çalıştıramıyor.
+
+| Kullandığınız | Kurulacak | Ne yapar |
+|---------------|-----------|----------|
+| Claude Code (terminal, IDE eklentileri, masaüstü Code sekmesi) | `contextdiet` | Sabit yükü ölçer, öğeleri proje başına geri alınabilir biçimde kapatır, uyarır ve durum satırı sunar. |
+| Claude uygulaması (sohbet ve Cowork) | `contextdiet-app` | Yapıştırdığınız `/context` dökümünü açıklar ve neyin kapatılabileceğini önerir. Kapatmayı siz yaparsınız. |
+
+Ana eklenti Claude uygulamasında çalışmaz: çalıştırılabilir dosyalarla gelir ve Anthropic'in
+[platform desteği](https://claude.com/docs/plugins/platform-support) sayfasına göre en üst düzeyde
+`bin/` klasörü olan bir eklenti sohbette ya da Cowork'te kurulamaz (sohbette hook'lar da yok sayılır).
+Uygulama yardımcısının ayrı, yalnızca skill içeren bir eklenti olmasının nedeni budur. Bkz.
+[Claude uygulaması yardımcısı](#claude-uygulaması-yardımcısı).
+
 ## Hızlı başlangıç
 
 Claude Code içinde iki komut:
@@ -220,9 +236,61 @@ ve var olan bir `statusLine` ayarını sormadan asla değiştirmez.
 - Bunlar ölçüm değil tahmindir. Gerçek tasarrufunuz kurulumunuza bağlıdır ve zaten sade bir kurulumda
   küçük olabilir.
 
+## Claude uygulaması yardımcısı
+
+`contextdiet-app`, Claude uygulaması (sohbet ve Cowork) için yalnızca skill içeren bir eklentidir.
+`context-diet` adlı tek bir skill'i vardır ve şunları yapar:
+
+- yapıştırdığınız `/context` dökümünü okur,
+- her turda yeniden okunanın ne olduğunu söyler,
+- kapatabileceğiniz şeyleri, en çok beş öneriyle ve her biri için tur başına `≈` token ile sıralar,
+- ne zaman compact yapmanız ya da yeni bir sohbet açmanız gerektiğini söyler ve yeni sohbet için kısa
+  bir devir notu önerir.
+
+**Kurulum.**
+
+- Claude uygulamasında: Customize > Plugins bölümünden `hytztrk-ux/contextdiet` GitHub deposunu
+  marketplace olarak ekleyin, sonra `contextdiet-app` eklentisini kurun.
+- Claude Code'da: `/plugin install contextdiet-app@contextdiet`.
+
+**Kullanım.** `/context` yazın, çıktıyı sohbete yapıştırın ve "neyi kapatmalıyım?" diye sorun.
+
+**Sınırları.**
+
+- Yalnızca siz isteyince çalışır. Oturumunuzu izlemez, kendiliğinden uyarmaz.
+- Hiçbir şeyi kendisi kapatamaz. Yalnızca önerir; ayarları siz değiştirirsiniz.
+- Claude uygulamasında eklentiler Customize > Plugins altında eklenir ve bir projeye değil hesabınıza
+  aittir; bu yüzden orada kapattığınız şey hesabın tamamında geçerli olur.
+- Yenidir ve henüz gerçek kullanıcılarla denenmedi. Geliştiriciler Claude uygulamasındaki kurulum
+  yolunu henüz doğrulamadı; yukarıdaki adımlar uygulamanızın sürümünde farklı olabilir.
+
 ## Ölçülen sonuçlar
 
-Rakamlar gerçek bir kurulumda denendikten sonra eklenecek.
+Şu ana kadarki tek ölçümler bunlardır; geliştiricinin kendi bilgisayarında, 4 Aralık 2026'da
+alındı. Tek bir kurulumu anlatırlar, sizinkiyle ilgili hiçbir şey söylemezler.
+
+- **Windows'ta Claude Code 2.1.332, tek bir Rust projesi.** Sabit skill ve eklenti listesi yükü, 3
+  etkin eklentide tur başına ≈1.171 token oldu. 10 MCP sunucusu ölçülmedi. ContextDiet kapatılacak
+  bir şey önermedi; yani tasarruf ≈0 oldu.
+- **Uzun bir Claude uygulaması oturumunun `/context` dökümü (1M bağlamlı model).** Tur başına 174,6k
+  token: sistem istemi 73,4k (%42), yüklü MCP araç tanımları 40,7k (%23), mesajlar 39,4k (%23),
+  skill'ler 10,5k (%6; bunun ≈5k'sı geliştiricinin kendi eklentileri), diğer sistem araçları ≈10,5k
+  (%6). Ayrıca ≈82k token'lık araç tanımı ertelenmişti ve bağlamda değildi.
+
+**Çıkarım.** Bu kurulumda skill listeleri küçük bir paydı. Büyük maliyetler sabit sistem istemi,
+yüklü araç tanımları ve hepsinden çok uzun bir oturumdaki tur sayısıydı; çünkü her tur her şeyi
+yeniden okur. Dolayısıyla burada ContextDiet'in en yararlı yanları, eklenti kapatmak değil, compact
+ve yeni sohbet hatırlatmaları ile yükün nerede olduğunu görmek. Başka kurulumlarda sonuçlar farklı
+olabilir; kendinizinkini ölçün.
+
+## Yol haritası
+
+Planlanıyor, henüz yok. Bkz.
+[v0.2 tasarımı](docs/superpowers/specs/2026-12-04-contextdiet-v0.2-design.md).
+
+- Yerel oturum kayıtlarından kullanım dökümü.
+- Durum satırında canlı oturum maliyeti.
+- MCP araç tanımlarının ölçümü.
 
 ## Nasıl çalışır
 

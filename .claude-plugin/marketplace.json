@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "contextdiet",
-      "description": "Cut Claude token use: find the installed skills, plugins and MCP servers a project does not need, and switch them off per project (with undo).",
+      "description": "For Claude Code only (terminal, IDE extensions, desktop Code tab): measure the skills, plugins and MCP servers loaded on every turn, switch unneeded ones off per project with undo, and get compact warnings and a status line.",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/hytztrk-ux/contextdiet.git",
@@ -18,7 +18,7 @@
     {
       "name": "contextdiet-app",
       "source": "./app",
-      "description": "Skill-only companion for the Claude app (chat and Cowork): explains a /context breakdown and what to turn off."
+      "description": "For the Claude app (chat and Cowork), also installable in Claude Code: a skill-only companion that explains a pasted /context breakdown and recommends what to turn off. It cannot change settings itself."
     }
   ]
 }

@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `contextdiet-app`: a skill-only companion plugin for the Claude app (chat and Cowork), listed in
+  the marketplace next to `contextdiet`. Its `context-diet` skill reads a pasted `/context`
+  breakdown and says what is re-read every turn, what can be turned off, and when to compact or
+  start a new chat. It runs only when asked and cannot change settings. Not yet tested by real users.
+- README (English and Turkish): a "Which one do I need?" table, a section on the Claude app
+  companion, a "Roadmap" section, and the first measured results (one machine, 4 December 2026).
+
+### Changed
+
+- Marketplace descriptions now say which surface each plugin is for.
+
 ## [0.1.0] - Unreleased
 
 First version, not yet released.
