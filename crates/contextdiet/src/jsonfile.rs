@@ -116,6 +116,22 @@ fn temp_path(path: &Path) -> PathBuf {
 /// Copy `path` to `<backups_dir>/<file name>.<unix millis>.bak` (a numeric
 /// suffix is added instead of overwriting an existing backup).
 /// `Ok(None)` only when the source does not exist; any other failure is an error.
+/// Create the backups directory with a `.gitignore` of `*`: backups can hold
+/// secrets from settings files and must not be committed by accident. The
+/// ignore file is written only when missing.
+pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(".gitignore"))
+    {
+        Ok(mut f) => io::Write::write_all(&mut f, b"*\n"),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn backup(path: &Path, backups_dir: &Path) -> io::Result<Option<PathBuf>> {
     match std::fs::metadata(path) {
         Ok(_) => {}
@@ -125,7 +141,7 @@ pub fn backup(path: &Path, backups_dir: &Path) -> io::Result<Option<PathBuf>> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    std::fs::create_dir_all(backups_dir)?;
+    ensure_private_dir(backups_dir)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -286,7 +302,9 @@ mod tests {
             let b = backup(&p, &bdir).unwrap().unwrap();
             assert!(seen.insert(b.clone()), "reused {b:?}");
         }
-        assert_eq!(std::fs::read_dir(&bdir).unwrap().count(), 30);
+        // The 30 backups plus the `.gitignore` that protects them.
+        assert_eq!(std::fs::read_dir(&bdir).unwrap().count(), 31);
+        assert!(bdir.join(".gitignore").exists());
     }
 
     #[test]

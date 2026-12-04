@@ -187,7 +187,7 @@ fn group(n: u64, sep: char) -> String {
 
 /// `200k`, `1M`: the window size as people write it.
 fn window_label(window: u64) -> String {
-    if window >= 1_000_000 && window % 1_000_000 == 0 {
+    if window >= 1_000_000 && window.is_multiple_of(1_000_000) {
         format!("{}M", window / 1_000_000)
     } else if window >= 1000 {
         format!("{}k", window / 1000)

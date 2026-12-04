@@ -199,10 +199,7 @@ fn apply_cmd(
     match apply::execute(&paths, &changes) {
         Ok(done) => {
             println!();
-            print!(
-                "{}",
-                apply::render_applied(&done, changes.len(), &paths, lang)
-            );
+            print!("{}", apply::render_applied(&done, &paths, lang));
             ExitCode::SUCCESS
         }
         Err(e) => {
