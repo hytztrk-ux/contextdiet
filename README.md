@@ -86,7 +86,7 @@ Recommended to disable
   - swift-ui (plugin): is about swift, which this project does not use [≈24 tokens]
   Not sure about: 3
 
-Note: MCP tool definitions are loaded on demand by Claude Code's tool search and are not counted here.
+Note: MCP tool definitions are not measured: Claude Code usually loads them on demand through tool search, and their size is unknown without running the server.
 Total savings: ≈166 tokens. Run `/contextdiet apply` to apply the recommendations.
 ```
 
@@ -129,8 +129,10 @@ are the same on every run, whichever model made the decisions.
 
 ## Warnings
 
-Warnings are kept rare on purpose. They are written by the hooks, not by the model, and they are not
-added to the conversation, so they cost no tokens.
+Warnings are kept rare on purpose. They are written by the hooks, not by the model, and the hooks
+deliver them through Claude Code's user-facing `systemMessage` field, which is meant for you, not for
+the model. The status line below is the one channel that is guaranteed not to enter the model's
+context.
 
 - **Session start.** When this project could save at least `warn_min_savings` tokens per turn, one
   line says so, at most once a day per project (again if the recommendations change). It mentions how
@@ -171,7 +173,7 @@ replaces an existing `statusLine` without asking.
 
 ## Settings
 
-Stored in the plugin data folder (`config.json`). Change with `/contextdiet settings KEY VALUE`.
+Stored in `~/.claude/contextdiet` (`config.json`), the same folder for hooks and commands (`$CLAUDE_CONFIG_DIR/contextdiet` if you set that variable). Change with `/contextdiet settings KEY VALUE`.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -192,8 +194,11 @@ Stored in the plugin data folder (`config.json`). Change with `/contextdiet sett
 - The fixed load is the sum for enabled plugins, skills that do not belong to a plugin, and memory
   files. Skills inside a plugin are never counted twice.
 - Context fill for the compact warnings is the input, cache and output tokens of the latest response
-  in the session transcript, divided by `context_window`. The status line uses the numbers Claude
-  Code gives it directly.
+  in the session transcript, divided by the context window size the status line last reported (the
+  `context_window` setting until then). The warning names the window it assumed, for example "≈60%
+  of 200k". The status line uses the numbers Claude Code gives it directly.
+- Plugin commands, agents and hook output are not counted, so the fixed load is somewhat
+  understated.
 - Recommendations come from the project itself (programming languages and manifest files such as
   `Cargo.toml` or `composer.json`) and simple whole-word rules over names and descriptions. They are
   suggestions: read the plan before you say yes.
@@ -203,12 +208,14 @@ Stored in the plugin data folder (`config.json`). Change with `/contextdiet sett
 - **Plugin skills cannot be turned off one by one.** Claude Code's `skillOverrides` setting does not
   apply to skills that come from plugins. The only lever is disabling the whole plugin for this
   project, so that is what ContextDiet does.
-- **MCP tool definitions are not counted.** Claude Code defers them (tool search) and loads them on
-  demand, so a connected server's real cost is not in the numbers. ContextDiet can switch off servers
+- **MCP tool definitions are not measured.** Claude Code usually loads them on demand through tool
+  search, and their size is unknown without running the server, so a connected server's real cost is
+  not in the numbers. ContextDiet can switch off servers
   declared in the project's `.mcp.json`. It does not touch servers configured elsewhere (for example
   in `~/.claude.json`); use `/mcp` for those.
 - **It cannot see what Claude Code actually loaded.** It reads settings and files, not Claude Code's
   memory. After `apply`, check with `/context`.
+- **Plugins your organization requires cannot be turned off**, and ContextDiet leaves them alone.
 - **Changes apply in a new session** or after `/reload-plugins`.
 - **Windows needs Git for Windows.** The hooks and the launcher run through `sh`.
 - Estimates, not measurements. Your real saving depends on your setup, and on a lean setup it can be
@@ -240,9 +247,9 @@ that starts the binary for your platform.
 - **It writes only a few files:** the project's `.claude/settings.local.json` (plugin `enabledPlugins`,
   skill `skillOverrides`, `disabledMcpjsonServers`), the profile in `.claude/contextdiet.local.json`
   (or `.claude/contextdiet.json` with `--share`), its backups in `.claude/contextdiet-backups/`, and
-  its own small config and state files in the plugin data folder.
+  its own small config and state files in `~/.claude/contextdiet`.
 - **It never moves, deletes, renames or edits your skills, plugins or `CLAUDE.md`.**
-- **Every write is backed up first** and is atomic (temporary file, then rename). Unknown keys in your
+- **Every settings write is backed up first** and is atomic (temporary file, then rename). The backups folder carries a `.gitignore` of `*`, because backups can hold secrets from your settings. Unknown keys in your
   settings file and their order are kept.
 - **`/contextdiet undo` restores the file** from before the last apply. Backups are kept.
 

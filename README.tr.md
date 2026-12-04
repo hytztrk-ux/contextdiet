@@ -86,7 +86,7 @@ Kapatılması önerilenler
   - swift-ui (eklenti): swift ile ilgili, bu proje ise swift kullanmıyor [≈24 jeton]
   Emin olunamayanlar: 3
 
-Not: MCP araç tanımları Claude Code'un araç aramasıyla ihtiyaç anında yüklenir, bu yüzden buradaki toplama dahil değildir.
+Not: MCP araç tanımları ölçülmez: Claude Code bunları genellikle araç araması üzerinden ihtiyaç anında yükler ve boyutları sunucu çalıştırılmadan bilinemez.
 Toplam tasarruf: ≈166 jeton. Önerileri uygulamak için `/contextdiet apply` komutunu çalıştırın.
 ```
 
@@ -129,8 +129,9 @@ kararları hangi modelin verdiğinden bağımsız olarak sonuç her çalıştır
 
 ## Uyarılar
 
-Uyarılar bilerek seyrek tutulur. Modelin değil hook'ların yazdığı satırlardır ve konuşmaya eklenmez,
-yani token harcamazlar.
+Uyarılar bilerek seyrek tutulur. Modelin değil hook'ların yazdığı satırlardır; hook'lar bunları
+Claude Code'un kullanıcıya dönük `systemMessage` alanıyla iletir, bu alan modele değil size
+yöneliktir. Aşağıdaki durum satırı ise modelin bağlamına girmeyeceği garanti olan tek kanaldır.
 
 - **Oturum açılışı.** Bu proje turda en az `warn_min_savings` token tasarruf edebiliyorsa bunu
   söyleyen tek bir satır çıkar; proje başına günde en fazla bir kez (öneriler değişirse yeniden).
@@ -171,7 +172,7 @@ ve var olan bir `statusLine` ayarını sormadan asla değiştirmez.
 
 ## Ayarlar
 
-Eklentinin veri klasöründe (`config.json`) tutulur. `/contextdiet settings ANAHTAR DEĞER` ile değiştirin.
+`~/.claude/contextdiet` klasöründe (`config.json`) tutulur; hook'lar ve komutlar aynı klasörü kullanır (`CLAUDE_CONFIG_DIR` ayarlıysa `$CLAUDE_CONFIG_DIR/contextdiet`). `/contextdiet settings ANAHTAR DEĞER` ile değiştirin.
 
 | Anahtar | Varsayılan | Anlamı |
 |---------|-----------|--------|
@@ -192,8 +193,11 @@ Eklentinin veri klasöründe (`config.json`) tutulur. `/contextdiet settings ANA
 - Sabit yük; etkin eklentilerin, eklentiye ait olmayan skill'lerin ve bellek dosyalarının toplamıdır.
   Eklenti içindeki skill'ler iki kez sayılmaz.
 - Compact uyarılarındaki bağlam doluluğu, oturum kaydındaki son yanıtın girdi, önbellek ve çıktı
-  token'larının `context_window` değerine bölünmesiyle bulunur. Durum satırı ise Claude Code'un
-  doğrudan verdiği rakamları kullanır.
+  token'larının, durum satırının son bildirdiği bağlam penceresi boyutuna (o zamana kadar
+  `context_window` ayarına) bölünmesiyle bulunur. Uyarı varsaydığı pencereyi belirtir, örneğin
+  "≈%60, 200k pencere". Durum satırı ise Claude Code'un doğrudan verdiği rakamları kullanır.
+- Eklenti komutları, ajanları ve hook çıktıları sayılmaz; bu yüzden sabit yük biraz düşük
+  gösterilir.
 - Öneriler projenin kendisinden (programlama dilleri ve `Cargo.toml`, `composer.json` gibi manifest
   dosyaları) ve ad ile açıklamalar üzerindeki basit, bütün sözcük eşleşmesi kurallarından gelir. Bunlar
   öneridir: evet demeden önce planı okuyun.
@@ -203,12 +207,14 @@ Eklentinin veri klasöründe (`config.json`) tutulur. `/contextdiet settings ANA
 - **Eklenti skill'leri tek tek kapatılamaz.** Claude Code'un `skillOverrides` ayarı eklentilerden
   gelen skill'lere uygulanmaz. Tek yol eklentinin tamamını bu proje için devre dışı bırakmaktır;
   ContextDiet de bunu yapar.
-- **MCP araç tanımları sayılmaz.** Claude Code bunları ertelenmiş olarak (araç arama) ve ihtiyaç
-  anında yükler; bağlı bir sunucunun gerçek maliyeti rakamlara girmez. ContextDiet projenin
+- **MCP araç tanımları ölçülmez.** Claude Code bunları genellikle araç araması üzerinden ihtiyaç
+  anında yükler ve boyutları sunucu çalıştırılmadan bilinemez; bağlı bir sunucunun gerçek maliyeti
+  rakamlara girmez. ContextDiet projenin
   `.mcp.json` dosyasındaki sunucuları kapatabilir. Başka yerde (örneğin `~/.claude.json`) tanımlı
   sunuculara dokunmaz; onlar için `/mcp` kullanın.
 - **Claude Code'un gerçekte ne yüklediğini göremez.** Ayarları ve dosyaları okur, Claude Code'un
   belleğini değil. `apply` sonrasında `/context` ile kontrol edin.
+- **Kuruluşunuzun zorunlu kıldığı eklentiler kapatılamaz**; ContextDiet onlara dokunmaz.
 - **Değişiklikler yeni oturumda** ya da `/reload-plugins` sonrasında geçerli olur.
 - **Windows'ta Git for Windows gerekir.** Hook'lar ve başlatıcı `sh` üzerinden çalışır.
 - Bunlar ölçüm değil tahmindir. Gerçek tasarrufunuz kurulumunuza bağlıdır ve zaten sade bir kurulumda
@@ -240,10 +246,10 @@ başlatıcı betik (`plugin/bin/cdiet`).
 - **Yalnızca birkaç dosya yazar:** projenin `.claude/settings.local.json` dosyası (eklenti
   `enabledPlugins`, skill `skillOverrides`, `disabledMcpjsonServers`), `.claude/contextdiet.local.json`
   içindeki profil (`--share` ile `.claude/contextdiet.json`), `.claude/contextdiet-backups/` içindeki
-  yedekler ve eklentinin veri klasöründeki kendi küçük ayar ve durum dosyaları.
+  yedekler ve `~/.claude/contextdiet` içindeki kendi küçük ayar ve durum dosyaları.
 - **Skill'lerinizi, eklentilerinizi ya da `CLAUDE.md` dosyanızı asla taşımaz, silmez, yeniden
   adlandırmaz veya düzenlemez.**
-- **Her yazmadan önce yedek alınır** ve yazma atomiktir (geçici dosya, sonra yeniden adlandırma).
+- **Her ayar yazmasından önce yedek alınır** ve yazma atomiktir (geçici dosya, sonra yeniden adlandırma). Yedek klasöründe `*` içeren bir `.gitignore` bulunur, çünkü yedekler ayarlarınızdaki gizli bilgileri içerebilir.
   Ayar dosyanızdaki bilinmeyen anahtarlar ve sıraları korunur.
 - **`/contextdiet undo` dosyayı** son `apply` öncesindeki haline döndürür. Yedekler saklanır.
 

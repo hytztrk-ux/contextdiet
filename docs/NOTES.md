@@ -155,7 +155,7 @@ DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path)
 - `jsonfile::write_bytes_atomic` (raw bytes, keeps Unix permission bits, unique temp name); `backup()` errors on anything but NotFound.
 
 ## Task 6 config/state/hook notes
-- Data dir: `ClaudePaths::data_dir()` = `$CLAUDE_PLUGIN_DATA` (non-empty) else `<user_dir>/contextdiet`; created lazily on first write. Files: `config.json` (only valid keys; `lang` omitted = auto), `state.json` ({fnv1a64(canonical project path) -> ProjectState}), `hook.log` (errors only, capped 8 KiB).
+- Data dir: `ClaudePaths::data_dir()` = ALWAYS `<user_dir>/contextdiet` (final-fix I1: `CLAUDE_PLUGIN_DATA` is ignored because hooks get it but Bash-tool commands do not, so settings would never reach hooks); `CONTEXTDIET_DATA_DIR` is a test-only override; created lazily on first write. Files: `config.json` (only valid keys; `lang` omitted = auto), `window.json` (last `context_window_size` the status line saw; `hook stop` prefers it over the config value), `state.json` ({fnv1a64(canonical project path) -> ProjectState}), `hook.log` (errors only, capped 8 KiB).
 - `hook session-start` prints `hook::emit_user_message(msg)` = `{"systemMessage":...}` or nothing; swap channel only there. Warns when savings >= `warn_min_savings` and (not warned today UTC or recommendation-id hash changed). `CONTEXTDIET_TODAY` overrides the day. `known_items` = all non-plugin-child-skill item ids; the "N new items" note only when the stored list was non-empty.
 - Language precedence: `CONTEXTDIET_LANG` env, then config `lang`, then locale (`config::effective_lang`).
 - Verification line (spec 8.4) NOT implemented: F7 marks transcript shape (skill listing, usage fields) UNVERIFIED, so a transcript check would be a guess. The only certain half (a plugin from `last-apply.json` re-enabled in settings means stay silent) yields no output, so there is no code for it either. Revisit after a real jsonl is inspected.
@@ -188,3 +188,12 @@ Controller rulings (resolve F7 UNVERIFIED items), to be confirmed on a real Clau
 - `release.yml`: on tag `v*` (or manual with `tag`). Five builds (musl for Linux), size gate 3145728 bytes, then one job assembles `plugin/bin/<dir>/` and force-pushes a single orphan commit (tag tree + binaries, without `.github/workflows` because the workflow token cannot create workflow files) to branch `release`, and attaches the binaries plus `SHA256SUMS` to the GitHub release. Untested until a real tag is pushed.
 - README sample output comes from the release binary on a throwaway fixture; the "Measured results" section is deliberately a placeholder until Task 10.
 - Docs say the `systemMessage` rendering of the two hook warnings is unconfirmed (F3) and that the status line is the guaranteed channel. The spec 8.4 verification line is not implemented and is not claimed.
+
+## Final fix wave notes
+- `@synced` plugins stay switchable (I7): the plugin loading reference documents that `"<name>@synced": false` in `enabledPlugins` turns a synced plugin off and that a project settings file can carry it (https://code.claude.com/docs/en/plugins/loading, "Control which synced plugins load"). Plugins an organization marks required (managed settings) cannot be disabled; those are `locked`.
+- Plugin `Item.description` is one line per child skill (newline separated, in `children` order); the rules count a language for a plugin only from its name or from more than half of its skills.
+- Undo record (`last-apply.json`) is cumulative: a later apply keeps the ORIGINAL `backup` and `before` and appends `changes`; `exact:false` is set when the file was edited between two applies. Undo restores the backup bytes verbatim only when the file hash equals `written_hash` and `exact` is not false; otherwise it removes only the recorded changes from the current file (after a backup of it).
+- `.claude/contextdiet-backups/` gets a `.gitignore` of `*` when first created (`jsonfile::ensure_private_dir`).
+- `apply::target_path` resolves a symlinked `settings.local.json` (only when it is a symlink, so no `\\?\` paths on Windows).
+- Bad arguments under `hook` / `statusline` exit 0 silently; hook output goes through `hook::say` (ignores EPIPE).
+- Release branch is a minimal orphan tree (plugin/, LICENSE, READMEs); the marketplace file stays on the default branch.
