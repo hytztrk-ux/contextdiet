@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="180" viewBox="0 0 820 180" role="img" aria-label="ContextDiet: trim what Claude loads on every turn">
+  <rect width="820" height="180" rx="14" fill="#14181f"/>
+  <text x="48" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="52" font-weight="700" fill="#f2f5f9">contextdiet</text>
+  <text x="50" y="126" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="20" fill="#9fb3c8">Trim what Claude Code loads on every turn. Offline. Undoable.</text>
+  <rect x="48" y="146" width="140" height="4" rx="2" fill="#4cc38a"/>
+</svg>
