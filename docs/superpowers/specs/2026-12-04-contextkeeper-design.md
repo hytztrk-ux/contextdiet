@@ -1,8 +1,8 @@
-# tokentrim — Tasarım Dokümanı
+# ContextKeeper — Tasarım Dokümanı
 
 Tarih: 2026-12-04 · Sahibi: Hayati Öztürk (hytztrk-ux) · Durum: taslak, onay bekliyor
 
-> İsim (tokentrim) benim önerim; değiştirilebilir.
+> İsim: ContextKeeper (Hayati seçti, 2026-12-04). Depo ve komut adı: `contextkeeper`.
 
 ## 1. Amaç ve neden
 
@@ -37,7 +37,7 @@ Bu üç adımdan biri eksikse kullanıcı bir kere dener ve bırakır.
   (git'e gitmez, sadece o kullanıcıyı etkiler). Her değişiklikten önce yedek alınır, tek
   komutla geri alınır.
 - **Uyarı:** Oturum açılışında, boşa giden sabit token bir eşiği aşıyorsa tek satırlık bir not:
-  "Şunları kapatırsan her turda ~N token kazanırsın — `/tokentrim`". Günde en fazla bir kez,
+  "Şunları kapatırsan her turda ~N token kazanırsın — `/contextkeeper`". Günde en fazla bir kez,
   aynı proje için aynı öneri tekrarlanmaz.
 - **Durum satırı (isteğe bağlı):** Sabit token yükünü gösteren kısa gösterge.
 - **Akıllı profil önerisi:** Projeye ilk girildiğinde (profil yoksa), kullanıcı isterse
@@ -56,7 +56,7 @@ Bu üç adımdan biri eksikse kullanıcı bir kere dener ve bırakır.
   3. Model yapılandırılmış çıktı verir (kalem + açık/kapalı + tek satır gerekçe); kullanıcı
      onaylamadan hiçbir şey uygulanmaz.
   4. Profil dosyasında kararı hangi modelin verdiği ve tarihi yazılır. Yeniden karar sadece
-     kullanıcı `/tokentrim profile --redo` derse alınır.
+     kullanıcı `/contextkeeper profile --redo` derse alınır.
 - Windows, macOS (Intel + Apple Silicon), Linux (x64 + arm64).
 - README İngilizce + Türkçe (leafcut gibi).
 
@@ -116,31 +116,31 @@ nadiren çalışır.
 ### 8.1 Depo yapısı (öneri)
 
 ```
-tokentrim/
+contextkeeper/
   .claude-plugin/marketplace.json   # depo aynı zamanda marketplace
   plugin/
     .claude-plugin/plugin.json
     commands/  (veya skills/, disable-model-invocation: true)
-      tokentrim.md                   # /tokentrim [scan|apply|undo|status]
+      contextkeeper.md                   # /contextkeeper [scan|apply|undo|status]
     agents/profile-advisor.md        # model: ayarlardan seçilir (varsayılan sonnet)
-    hooks/hooks.json                 # SessionStart -> bin/tokentrim hook
+    hooks/hooks.json                 # SessionStart -> bin/contextkeeper hook
     bin/                             # derlenmiş binary'ler + OS seçen başlatıcı
-  crates/tokentrim/                  # Rust kaynak kodu
+  crates/contextkeeper/                  # Rust kaynak kodu
   .github/workflows/ci.yml, release.yml
   README.md, README.tr.md, LICENSE (MIT), CHANGELOG.md, CONTRIBUTING.md
 ```
 
 ### 8.2 Komutlar (kullanıcı yüzü)
 
-- `/tokentrim` (= scan): Rapor. Sabit token yükü toplamı, kaynaklara göre dağılım
+- `/contextkeeper` (= scan): Rapor. Sabit token yükü toplamı, kaynaklara göre dağılım
   (skill listesi, eklenti başına, MCP sunucuları, CLAUDE.md dosyaları), en çok yiyen 5 kalem,
   her biri için "bu projede son N oturumda kullanıldı mı" bilgisi (varsa), ve öneri listesi.
-- `/tokentrim apply`: Öneri listesini gösterir, onay alır, `.claude/settings.local.json`'a
+- `/contextkeeper apply`: Öneri listesini gösterir, onay alır, `.claude/settings.local.json`'a
   yazar (`enabledPlugins: false`, skill bazında kapatma, proje MCP sunucuları için kapatma),
   önce yedek alır, sonra önce/sonra farkını gösterir.
-- `/tokentrim undo`: Son yedeğe döner.
-- `/tokentrim settings`: profil kararını verecek modeli, uyarı eşiğini ve dili ayarlar.
-- `/tokentrim profile`: seçilen modelle profil ajanını çağırır; ajan proje dosyalarına (dil, framework,
+- `/contextkeeper undo`: Son yedeğe döner.
+- `/contextkeeper settings`: profil kararını verecek modeli, uyarı eşiğini ve dili ayarlar.
+- `/contextkeeper profile`: seçilen modelle profil ajanını çağırır; ajan proje dosyalarına (dil, framework,
   manifest dosyaları) bakıp hangi eklenti/skill'lerin bu projeye uygun olduğunu önerir;
   kullanıcı onaylarsa apply ile yazılır.
 
@@ -172,12 +172,12 @@ hata olabilir").
 SessionStart hook'u binary'yi çalıştırır. Binary hızlıca (< 200 ms hedef) ölçer; eşik
 aşılmışsa ve bugün bu proje için uyarı verilmemişse tek satırlık not çıkarır, aksi hâlde hiç
 çıktı vermez (sıfır token). Durum `${CLAUDE_PLUGIN_DATA}` içinde tutulur. Eşik varsayılanı
-builder'ın kararı; kullanıcı değiştirebilir. Profil yoksa uyarı satırı `/tokentrim profile`'ı
+builder'ın kararı; kullanıcı değiştirebilir. Profil yoksa uyarı satırı `/contextkeeper profile`'ı
 da önerir.
 
 ### 8.6 Durum satırı
 
-Eklentiler kullanıcının `statusLine` ayarını kendisi değiştirmemeli. `/tokentrim status`
+Eklentiler kullanıcının `statusLine` ayarını kendisi değiştirmemeli. `/contextkeeper status`
 komutu kullanıcıya durum satırına eklenecek tek satırı gösterir ve onay verirse ekler
 (yedekli). Varsayılan olarak kapalı.
 
@@ -189,7 +189,7 @@ yapar. `/compact` aynı oturumda kalır, konuşmanın yerine özeti koyar; kopya
 yeni sohbet gerekmez. Eklenti doğru anda kullanıcıyı uyarır:
 
 1. **Eşik uyarısı:** Bağlam doluluğu **%60**'a ulaşınca (varsayılan; kullanıcı
-   `/tokentrim settings` ile değiştirir) "şimdi `/compact` yapsan sonraki her mesaj
+   `/contextkeeper settings` ile değiştirir) "şimdi `/compact` yapsan sonraki her mesaj
    ≈N token daha ucuz olur" der. Aynı oturumda eşik başına bir kez.
 2. **"İş bitti" önerisi:** Bir iş tamamlanmış görünüyorsa "bu iş bitmiş gibi, şimdi
    compact yapmak iyi olur" der. Sinyaller (builder seçer, en az biri): görev listesinin
@@ -212,9 +212,9 @@ açıksa bağlam yüzdesini de gösterir.
    Kullanıcının veya başkasının dosyaları asla taşınmaz/silinmez/yeniden adlandırılmaz. Ayarla
    kapatılamayan kalem raporda "bu projede kapatılamıyor" diye gösterilir ve tasarruf
    rakamına katılmaz.
-3. **Profil dosyasının yeri:** Varsayılan olarak projede `.claude/tokentrim.local.json`
+3. **Profil dosyasının yeri:** Varsayılan olarak projede `.claude/contextkeeper.local.json`
    (yerel, git'e gitmez; `.gitignore`'a eklenmesi önerilir). Kullanıcı isterse
-   `/tokentrim profile --share` ile ekip için `.claude/tokentrim.json` olarak yazılır.
+   `/contextkeeper profile --share` ile ekip için `.claude/contextkeeper.json` olarak yazılır.
 4. **Sonradan yüklenen skill/eklentiler:** Profil otomatik uygulanmaz; sadece `apply`'a
    girdi olur. Yeni kalemler kurallarla sınıflandırılır ve oturum açılışı uyarısında
    "N yeni kalem var" diye belirtilir. Ajan sadece `--redo` ile yeniden çalışır.
