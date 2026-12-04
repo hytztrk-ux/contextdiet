@@ -251,14 +251,16 @@ fn wrong_shaped_enabled_plugins_is_refused_and_untouched() {
         ".claude/settings.local.json",
         br#"{"enabledPlugins":["a"]}"#,
     );
-    let o = run(&fx, &["apply", "--yes"]);
-    assert_ne!(code(&o), 0);
-    assert!(err(&o).contains("enabledPlugins"), "{}", err(&o));
-    assert_eq!(
-        std::fs::read(local(&fx)).unwrap(),
-        br#"{"enabledPlugins":["a"]}"#
-    );
-    assert!(!backups(&fx).exists());
+    for args in [&["apply", "--yes"][..], &["apply", "--dry-run"], &["apply"]] {
+        let o = run(&fx, args);
+        assert_eq!(code(&o), 1, "{args:?}: {}", out(&o));
+        assert!(err(&o).contains("enabledPlugins"), "{}", err(&o));
+        assert_eq!(
+            std::fs::read(local(&fx)).unwrap(),
+            br#"{"enabledPlugins":["a"]}"#
+        );
+        assert!(!backups(&fx).exists());
+    }
 }
 
 #[test]

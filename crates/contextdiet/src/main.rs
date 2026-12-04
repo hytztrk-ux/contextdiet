@@ -146,6 +146,11 @@ fn apply_cmd(
         print!("{}", apply::nothing_to_change(lang));
         return ExitCode::SUCCESS;
     }
+    // Plan and dry-run refuse exactly like a real apply would.
+    if let Err(e) = apply::validate(&paths, &changes) {
+        eprintln!("contextdiet: {e}");
+        return ExitCode::from(1);
+    }
     for p in &report.problems {
         eprintln!("warning: {p}");
     }

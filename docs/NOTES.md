@@ -80,6 +80,8 @@ Researched 2026-12-04 from https://code.claude.com/docs/en/ (WebFetch; curl to t
 
 ## Decisions
 
+- `settings.local.json` with a UTF-8 BOM is accepted by apply: it is parsed, rewritten without the BOM, and the original bytes (BOM included) are kept in the backup. Deliberate, not a defect.
+
 ### D-F4 Launcher (binary under plugin/bin/<os>-<arch>/, no Node/Python)
 Recommendation (needs the Task-1 smoke test on all three OSes before it is relied on):
 1. One hook command per event, shell form (no `args`), quoted root:
@@ -148,7 +150,7 @@ DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path)
 ## Task 5 apply/undo notes
 - Writes only `<project>/.claude/settings.local.json`: plugin -> `enabledPlugins["<id>"]=false`; user/project skill -> `skillOverrides["<name>"]="off"`; project `.mcp.json` server -> name appended to `disabledMcpjsonServers` (no duplicates). Nothing is written to `~/.claude.json` (its keys are UNVERIFIED, F5), and `Toggle::None` or locked items are never planned.
 - `.claude/contextdiet-backups/`: `settings.local.json.<millis>.bak` (numeric suffix on collision, never overwrites) and `last-apply.json` {timestamp, changes[{item_id,setting_path,new_value}], backup (file name or null), before, after, written_hash}. Undo uses it and removes it; backups are kept.
-- Exit codes: apply without `--yes` = 3 (plan printed), `--dry-run` = 0, nothing to change = 0 (no files created), unknown `--only` id = 2, malformed/unwritable target or other error = 1. A malformed `settings.local.json` (or non-object, or wrong-typed `enabledPlugins`/`skillOverrides`/`disabledMcpjsonServers`) blocks apply, dry-run and plan.
+- Exit codes: apply without `--yes` = 3 (plan printed), `--dry-run` = 0, nothing to change = 0 (no files created), unknown `--only` id = 2, malformed/unwritable target or other error = 1. A malformed `settings.local.json` (or non-object, or wrong-typed `enabledPlugins`/`skillOverrides`/`disabledMcpjsonServers`) blocks apply, dry-run and plan (`apply::validate` runs the edit on a clone; wrong-typed keys refuse in all three).
 - Undo with a backup restores its bytes verbatim; if the file changed since apply (hash differs) the current file is first saved as another `.bak`. Undo without a backup removes only what apply added and deletes the file if it becomes `{}`.
 - `jsonfile::write_bytes_atomic` (raw bytes, keeps Unix permission bits, unique temp name); `backup()` errors on anything but NotFound.
 
@@ -157,3 +159,5 @@ DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path)
 - `hook session-start` prints `hook::emit_user_message(msg)` = `{"systemMessage":...}` or nothing; swap channel only there. Warns when savings >= `warn_min_savings` and (not warned today UTC or recommendation-id hash changed). `CONTEXTDIET_TODAY` overrides the day. `known_items` = all non-plugin-child-skill item ids; the "N new items" note only when the stored list was non-empty.
 - Language precedence: `CONTEXTDIET_LANG` env, then config `lang`, then locale (`config::effective_lang`).
 - Verification line (spec 8.4) NOT implemented: F7 marks transcript shape (skill listing, usage fields) UNVERIFIED, so a transcript check would be a guess. The only certain half (a plugin from `last-apply.json` re-enabled in settings means stay silent) yields no output, so there is no code for it either. Revisit after a real jsonl is inspected.
+- Undo without a backup first copies the current file to a `.bak` and does not write at all when nothing of ours is left in it.
+- Applying over a pending `last-apply.json` prints a one-line notice; the old backup file is kept.

@@ -42,6 +42,8 @@ pub struct Applied {
     pub backup: Option<PathBuf>,
     pub before: u64,
     pub after: u64,
+    /// An earlier, never-undone `last-apply.json` was replaced by this apply.
+    pub replaced_previous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +56,11 @@ pub enum UndoResult {
         saved_current: Option<PathBuf>,
     },
     /// The file did not exist before apply: added keys were removed.
+    /// `saved_current` is the backup taken of the file before it was touched
+    /// (`None` when nothing needed removing or the file is gone).
     Removed {
         file_deleted: bool,
+        saved_current: Option<PathBuf>,
     },
 }
 
@@ -274,27 +279,39 @@ fn utc_timestamp() -> String {
     )
 }
 
+/// Dry-run of the edit: the new file content and the changes that really
+/// change something. Fails (writing nothing) on a malformed target or a
+/// wrong-typed key.
+fn build(paths: &ClaudePaths, changes: &[Change]) -> Result<(Value, Vec<Change>), ApplyError> {
+    let file = target_path(paths);
+    let mut root = read_target(paths)?.unwrap_or_else(|| json!({}));
+    let mut effective = Vec::new();
+    let map = root.as_object_mut().expect("checked to be an object");
+    for c in changes {
+        if apply_change(map, c, &file)? {
+            effective.push(c.clone());
+        }
+    }
+    Ok((root, effective))
+}
+
+/// Check that `execute` would accept `changes`, without writing anything.
+pub fn validate(paths: &ClaudePaths, changes: &[Change]) -> Result<(), ApplyError> {
+    build(paths, changes).map(|_| ())
+}
+
 /// Write `changes` into the project's `settings.local.json`.
 /// Order: validate, back up, atomic write, re-measure, record `last-apply.json`.
 pub fn execute(paths: &ClaudePaths, changes: &[Change]) -> Result<Applied, ApplyError> {
     let file = target_path(paths);
-    let existing = read_target(paths)?;
-    let mut root = existing.unwrap_or_else(|| json!({}));
-    let mut effective = Vec::new();
-    {
-        let map = root.as_object_mut().expect("checked to be an object");
-        for c in changes {
-            if apply_change(map, c, &file)? {
-                effective.push(c.clone());
-            }
-        }
-    }
+    let (root, effective) = build(paths, changes)?;
     let before = current_report(paths).total_fixed;
     if effective.is_empty() {
         return Ok(Applied {
             backup: None,
             before,
             after: before,
+            replaced_previous: false,
         });
     }
 
@@ -304,6 +321,8 @@ pub fn execute(paths: &ClaudePaths, changes: &[Change]) -> Result<Applied, Apply
     let written = std::fs::read(&file).map_err(|e| io_err(&file, e))?;
     let after = current_report(paths).total_fixed;
 
+    let record_path = last_apply_path(paths);
+    let replaced_previous = record_path.exists();
     let record = json!({
         "timestamp": utc_timestamp(),
         "changes": effective.iter().map(|c| json!({
@@ -316,20 +335,33 @@ pub fn execute(paths: &ClaudePaths, changes: &[Change]) -> Result<Applied, Apply
         "after": after,
         "written_hash": fnv(&written),
     });
-    if let Err(e) = jsonfile::write_atomic(&last_apply_path(paths), &record) {
+    if let Err(e) = jsonfile::write_atomic(&record_path, &record) {
         // Without the record undo would not work: put the old state back.
-        let _ = match &backup {
+        let rolled_back = match &backup {
             Some(b) => {
                 std::fs::read(b).and_then(|bytes| jsonfile::write_bytes_atomic(&file, &bytes))
             }
             None => std::fs::remove_file(&file),
         };
-        return Err(io_err(&last_apply_path(paths), e));
+        return Err(match rolled_back {
+            Ok(()) => io_err(&record_path, e),
+            Err(re) => ApplyError::Io {
+                path: file.clone(),
+                message: format!(
+                    "the settings file was changed, the undo record could not be written ({e}) and the automatic rollback failed ({re}); {}",
+                    match &backup {
+                        Some(b) => format!("restore it by copying {} back over it", b.display()),
+                        None => "it did not exist before, so delete it to go back".to_string(),
+                    }
+                ),
+            },
+        });
     }
     Ok(Applied {
         backup,
         before,
         after,
+        replaced_previous,
     })
 }
 
@@ -424,7 +456,9 @@ pub fn undo(paths: &ClaudePaths) -> Result<UndoResult, ApplyError> {
         Some(Value::Null) => {
             let mut root = read_target(paths)?;
             let mut file_deleted = false;
+            let mut saved_current = None;
             if let Some(Value::Object(map)) = root.as_mut() {
+                let original = map.clone();
                 for c in record["changes"].as_array().into_iter().flatten() {
                     let path: Vec<String> = c["setting_path"]
                         .as_array()
@@ -435,15 +469,24 @@ pub fn undo(paths: &ClaudePaths) -> Result<UndoResult, ApplyError> {
                     let array = path.len() == 1 && path[0] == ARRAY_KEY;
                     remove_change(map, &path, &c["new_value"], array);
                 }
-                if map.is_empty() {
-                    std::fs::remove_file(&file).map_err(|e| io_err(&file, e))?;
-                    file_deleted = true;
-                } else {
-                    jsonfile::write_atomic(&file, &Value::Object(std::mem::take(map)))
+                // Only touch the file when something is really removed, and
+                // keep its current content as a backup first.
+                if *map != original {
+                    saved_current = jsonfile::backup(&file, &backups_dir(paths))
                         .map_err(|e| io_err(&file, e))?;
+                    if map.is_empty() {
+                        std::fs::remove_file(&file).map_err(|e| io_err(&file, e))?;
+                        file_deleted = true;
+                    } else {
+                        jsonfile::write_atomic(&file, &Value::Object(std::mem::take(map)))
+                            .map_err(|e| io_err(&file, e))?;
+                    }
                 }
             }
-            UndoResult::Removed { file_deleted }
+            UndoResult::Removed {
+                file_deleted,
+                saved_current,
+            }
         }
         _ => return Err(bad_record(&record_path, "missing \"backup\" field")),
     };
@@ -469,9 +512,11 @@ struct Text {
     backup: &'static str,
     no_backup: &'static str,
     reload: &'static str,
+    replaced: &'static str,
     undo_nothing: &'static str,
     undo_restored: &'static str,
     undo_saved: &'static str,
+    undo_saved_copy: &'static str,
     undo_removed: &'static str,
     undo_deleted: &'static str,
     tokens: &'static str,
@@ -493,9 +538,11 @@ const EN: Text = Text {
     backup: "Backup",
     no_backup: "none (the file did not exist before)",
     reload: "Changes take effect in a new session or after `/reload-plugins`. Run `/contextdiet undo` to revert.",
+    replaced: "Note: an earlier apply was never undone; its undo record was replaced. Its backup file is kept in {dir}.",
     undo_nothing: "Nothing to undo.",
     undo_restored: "Restored {path} from the backup {backup}.",
     undo_saved: "The file had changed since apply; its current content was saved as {path}.",
+    undo_saved_copy: "A backup of the file as it was found is at {path}.",
     undo_removed: "Removed the settings ContextDiet added to {path}.",
     undo_deleted: "The file would have been empty, so it was deleted.",
     tokens: "tokens",
@@ -517,9 +564,11 @@ const TR: Text = Text {
     backup: "Yedek",
     no_backup: "yok (dosya daha önce mevcut değildi)",
     reload: "Değişiklikler yeni bir oturumda ya da `/reload-plugins` sonrasında geçerli olur. Geri almak için `/contextdiet undo` komutunu çalıştırın.",
+    replaced: "Not: önceki uygulama hiç geri alınmamıştı; geri alma kaydı yenisiyle değiştirildi. Önceki yedek dosyası {dir} klasöründe duruyor.",
     undo_nothing: "Geri alınacak bir şey yok.",
     undo_restored: "{path} dosyası {backup} yedeğinden geri yüklendi.",
     undo_saved: "Dosya uygulamadan sonra değişmişti; mevcut içeriği {path} olarak saklandı.",
+    undo_saved_copy: "Dosyanın bulunduğu hâlinin yedeği {path} konumunda.",
     undo_removed: "ContextDiet'in {path} dosyasına eklediği ayarlar kaldırıldı.",
     undo_deleted: "Dosya boş kalacağı için silindi.",
     tokens: "jeton",
@@ -588,8 +637,17 @@ pub fn render_applied(a: &Applied, n: usize, paths: &ClaudePaths, lang: Lang) ->
         .backup
         .as_ref()
         .map_or_else(|| t.no_backup.to_string(), |b| b.display().to_string());
+    let note = if a.replaced_previous {
+        format!(
+            "{}\n",
+            t.replaced
+                .replace("{dir}", &backups_dir(paths).display().to_string())
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{applied}\n{}: {}\n{}: {}\n{}: {}\n{}: {backup}\n{}\n",
+        "{applied}\n{}: {}\n{}: {}\n{}: {}\n{}: {backup}\n{note}{}\n",
         t.before,
         tok(a.before, t),
         t.after,
@@ -621,9 +679,19 @@ pub fn render_undo(r: &UndoResult, paths: &ClaudePaths, lang: Lang) -> String {
             }
             o
         }
-        UndoResult::Removed { file_deleted } => {
+        UndoResult::Removed {
+            file_deleted,
+            saved_current,
+        } => {
             let mut o = t.undo_removed.replace("{path}", &file);
             o.push('\n');
+            if let Some(s) = saved_current {
+                o.push_str(
+                    &t.undo_saved_copy
+                        .replace("{path}", &s.display().to_string()),
+                );
+                o.push('\n');
+            }
             if *file_deleted {
                 o.push_str(t.undo_deleted);
                 o.push('\n');
@@ -787,5 +855,99 @@ mod tests {
         let t = utc_timestamp();
         assert_eq!(t.len(), 20);
         assert!(t.starts_with("20") && t.ends_with('Z') && &t[10..11] == "T");
+    }
+
+    fn php_change() -> Change {
+        Change {
+            item_id: "plugin:a@m".into(),
+            setting_path: vec!["enabledPlugins".into(), "a@m".into()],
+            new_value: json!(false),
+        }
+    }
+
+    #[test]
+    fn validate_refuses_wrong_types_and_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":["a"]}"#).unwrap();
+        assert!(matches!(
+            validate(&paths, &[php_change()]),
+            Err(ApplyError::Shape { .. })
+        ));
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(validate(&paths, &[php_change()]), Ok(()));
+        assert_eq!(std::fs::read(&file).unwrap(), b"{}");
+        assert!(!backups_dir(&paths).exists());
+    }
+
+    #[test]
+    fn undo_without_backup_saves_file_first_and_skips_noop_writes() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        execute(&paths, &[php_change()]).unwrap();
+        let edited = br#"{"mine":1,   "enabledPlugins":{"a@m":false}}"#;
+        std::fs::write(&file, edited).unwrap();
+        let Ok(UndoResult::Removed {
+            saved_current: Some(s),
+            ..
+        }) = undo(&paths)
+        else {
+            panic!("expected a saved copy");
+        };
+        assert_eq!(std::fs::read(s).unwrap(), edited);
+        assert_eq!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .replace(char::is_whitespace, ""),
+            r#"{"mine":1}"#
+        );
+
+        // Nothing of ours left in the file: it is not rewritten, no backup.
+        std::fs::remove_file(&file).unwrap();
+        execute(&paths, &[php_change()]).unwrap();
+        std::fs::write(&file, b"{ \"mine\" :  2 }").unwrap();
+        let n = std::fs::read_dir(backups_dir(&paths)).unwrap().count();
+        let Ok(UndoResult::Removed {
+            saved_current: None,
+            file_deleted: false,
+        }) = undo(&paths)
+        else {
+            panic!("expected a no-op undo");
+        };
+        assert_eq!(std::fs::read(&file).unwrap(), b"{ \"mine\" :  2 }");
+        assert_eq!(
+            std::fs::read_dir(backups_dir(&paths)).unwrap().count(),
+            n - 1
+        );
+    }
+
+    #[test]
+    fn record_without_changes_never_rewrites_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"{ \"a\" :1 }").unwrap();
+        jsonfile::write_atomic(&last_apply_path(&paths), &json!({"backup": null})).unwrap();
+        assert!(matches!(undo(&paths), Ok(UndoResult::Removed { .. })));
+        assert_eq!(std::fs::read(&file).unwrap(), b"{ \"a\" :1 }");
+        assert!(!backups_dir(&paths).join("last-apply.json").exists());
+    }
+
+    #[test]
+    fn second_apply_reports_replaced_record() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let first = execute(&paths, &[php_change()]).unwrap();
+        assert!(!first.replaced_previous);
+        let mut c = php_change();
+        c.setting_path[1] = "b@m".into();
+        let second = execute(&paths, &[c]).unwrap();
+        assert!(second.replaced_previous);
+        assert!(render_applied(&second, 1, &paths, Lang::En).contains("earlier apply"));
+        assert!(render_applied(&second, 1, &paths, Lang::Tr).contains("geri alma kaydı"));
     }
 }
