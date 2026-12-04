@@ -2,7 +2,11 @@
 #[allow(dead_code)]
 mod estimate;
 #[allow(dead_code)]
+mod jsonfile;
+#[allow(dead_code)]
 mod paths;
+#[allow(dead_code)]
+mod settings;
 
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
@@ -44,7 +48,9 @@ enum ConfigAction {
 
 #[derive(Subcommand)]
 enum HookEvent {
+    /// Runs when a Claude Code session starts
     SessionStart,
+    /// Runs when Claude Code finishes responding
     Stop,
 }
 

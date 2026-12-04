@@ -25,10 +25,28 @@ impl ClaudePaths {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    resolve_home(
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("HOME"),
+        cfg!(windows),
+    )
+}
+
+/// Pure home resolution: each value is filtered for emptiness before
+/// falling back; `USERPROFILE` is preferred on Windows, `HOME` elsewhere.
+fn resolve_home(
+    userprofile: Option<OsString>,
+    home: Option<OsString>,
+    windows: bool,
+) -> Option<PathBuf> {
+    let userprofile = userprofile.filter(|v| !v.is_empty());
+    let home = home.filter(|v| !v.is_empty());
+    let (first, second) = if windows {
+        (userprofile, home)
+    } else {
+        (home, userprofile)
+    };
+    first.or(second).map(PathBuf::from)
 }
 
 /// Pure resolution of the user config dir from environment values.
@@ -69,6 +87,28 @@ mod tests {
     #[test]
     fn no_home_uses_relative_dot_claude() {
         assert_eq!(resolve_user_dir(None, None), PathBuf::from(".claude"));
+    }
+
+    #[test]
+    fn empty_home_falls_through_to_userprofile() {
+        let h = resolve_home(Some("C:\\Users\\u".into()), Some(OsString::new()), false);
+        assert_eq!(h, Some(PathBuf::from("C:\\Users\\u")));
+    }
+
+    #[test]
+    fn windows_prefers_userprofile_unix_prefers_home() {
+        let up = Some(OsString::from("/up"));
+        let hm = Some(OsString::from("/hm"));
+        assert_eq!(
+            resolve_home(up.clone(), hm.clone(), true),
+            Some("/up".into())
+        );
+        assert_eq!(resolve_home(up, hm, false), Some("/hm".into()));
+    }
+
+    #[test]
+    fn both_empty_is_none() {
+        assert_eq!(resolve_home(Some(OsString::new()), None, true), None);
     }
 
     #[test]
