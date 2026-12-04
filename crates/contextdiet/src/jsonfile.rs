@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,32 +55,72 @@ pub fn read(path: &Path) -> Result<Option<Value>, JsonError> {
 /// Write pretty JSON plus a trailing newline via a temp file in the same
 /// directory and a rename. Creates parent directories.
 pub fn write_atomic(path: &Path, value: &Value) -> io::Result<()> {
+    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    text.push('\n');
+    write_bytes_atomic(path, text.as_bytes())
+}
+
+/// Like [`write_atomic`] but for raw bytes, written verbatim. When `path`
+/// already exists its permission bits are kept (Unix).
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
     std::fs::create_dir_all(dir)?;
-    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
-    text.push('\n');
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(name);
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = dir.join(tmp_name);
-    let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
+    let tmp = temp_path(path);
+    let result = write_and_rename(&tmp, path, bytes);
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
 }
 
-/// Copy `path` to `<backups_dir>/<file name>.<unix millis>.bak`.
-/// `Ok(None)` when the source does not exist.
+fn write_and_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(tmp, meta.permissions())?;
+    }
+    std::fs::rename(tmp, path)
+}
+
+/// A temp file name next to `path`, unique per call (pid, nanos, counter).
+fn temp_path(path: &Path) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(
+        ".{}.{nanos}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    dir.join(name)
+}
+
+/// Copy `path` to `<backups_dir>/<file name>.<unix millis>.bak` (a numeric
+/// suffix is added instead of overwriting an existing backup).
+/// `Ok(None)` only when the source does not exist; any other failure is an error.
 pub fn backup(path: &Path, backups_dir: &Path) -> io::Result<Option<PathBuf>> {
-    if !path.exists() {
-        return Ok(None);
+    match std::fs::metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     }
     let name = path
         .file_name()
@@ -89,11 +130,33 @@ pub fn backup(path: &Path, backups_dir: &Path) -> io::Result<Option<PathBuf>> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let mut file = name.to_os_string();
-    file.push(format!(".{millis}.bak"));
-    let dest = backups_dir.join(file);
-    std::fs::copy(path, &dest)?;
-    Ok(Some(dest))
+    let mut source = std::fs::File::open(path)?;
+    for n in 0u32.. {
+        let mut file = name.to_os_string();
+        if n == 0 {
+            file.push(format!(".{millis}.bak"));
+        } else {
+            file.push(format!(".{millis}-{n}.bak"));
+        }
+        let dest = backups_dir.join(file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+        {
+            Ok(mut out) => {
+                let copied = std::io::copy(&mut source, &mut out).and_then(|_| out.sync_all());
+                if let Err(e) = copied {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e);
+                }
+                return Ok(Some(dest));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("backup name search is unbounded")
 }
 
 #[cfg(test)]
@@ -199,5 +262,77 @@ mod tests {
             backup(&d.path().join("x.json"), &d.path().join("bk")).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn backup_of_unreadable_metadata_is_error_not_none() {
+        // A path component that is a file makes metadata fail with NotADirectory,
+        // which must not be mistaken for "does not exist".
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("file");
+        std::fs::write(&f, "x").unwrap();
+        let r = backup(&f.join("child.json"), &d.path().join("bk"));
+        assert!(r.is_err(), "{r:?}");
+    }
+
+    #[test]
+    fn backups_in_the_same_millisecond_do_not_overwrite() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        let bdir = d.path().join("bk");
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..30 {
+            std::fs::write(&p, format!("{{\"n\":{i}}}")).unwrap();
+            let b = backup(&p, &bdir).unwrap().unwrap();
+            assert!(seen.insert(b.clone()), "reused {b:?}");
+        }
+        assert_eq!(std::fs::read_dir(&bdir).unwrap().count(), 30);
+    }
+
+    #[test]
+    fn temp_names_are_unique_per_call() {
+        let a = temp_path(Path::new("/x/s.json"));
+        let b = temp_path(Path::new("/x/s.json"));
+        assert_ne!(a, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_keeps_permission_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, "{}").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&p, &json!({"v": 1})).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+
+    #[test]
+    fn write_bytes_is_verbatim() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        let raw = b"\xEF\xBB\xBF{ \"a\" :1 }\r\n";
+        write_bytes_atomic(&p, raw).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), raw);
+    }
+
+    #[test]
+    fn round_trip_under_spaces_and_non_ascii_dirs() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d
+            .path()
+            .join("Proje Öztürk")
+            .join("oyun x")
+            .join(".claude")
+            .join("settings.local.json");
+        let v = json!({"ad": "Öztürk", "n": [1, 2]});
+        write_atomic(&p, &v).unwrap();
+        assert_eq!(read(&p).unwrap(), Some(v));
+        let b = backup(&p, &p.parent().unwrap().join("bk"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(b).unwrap(), std::fs::read(&p).unwrap());
     }
 }

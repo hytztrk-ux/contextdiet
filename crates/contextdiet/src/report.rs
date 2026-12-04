@@ -298,7 +298,7 @@ fn kind_label(k: Kind, lang: Lang) -> &'static str {
     }
 }
 
-fn kind_singular(k: Kind, lang: Lang) -> &'static str {
+pub fn kind_singular(k: Kind, lang: Lang) -> &'static str {
     match (lang, k) {
         (Lang::En, Kind::Skill) => "skill",
         (Lang::En, Kind::Plugin) => "plugin",
