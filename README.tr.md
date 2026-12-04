@@ -271,7 +271,7 @@ alındı. Tek bir kurulumu anlatırlar, sizinkiyle ilgili hiçbir şey söylemez
 
 - **Windows'ta Claude Code 2.1.332, tek bir Rust projesi.** Sabit skill ve eklenti listesi yükü, 3
   etkin eklentide tur başına ≈1.171 token oldu. 10 MCP sunucusu ölçülmedi. ContextDiet kapatılacak
-  bir şey önermedi; yani tasarruf ≈0 oldu.
+  bir şey önermedi.
 - **Uzun bir Claude uygulaması oturumunun `/context` dökümü (1M bağlamlı model).** Tur başına 174,6k
   token: sistem istemi 73,4k (%42), yüklü MCP araç tanımları 40,7k (%23), mesajlar 39,4k (%23),
   skill'ler 10,5k (%6; bunun ≈5k'sı geliştiricinin kendi eklentileri), diğer sistem araçları ≈10,5k

@@ -270,7 +270,7 @@ They describe one setup and say nothing about yours.
 
 - **Claude Code 2.1.332 on Windows, one Rust project.** The fixed skill and plugin listing load was
   ≈1,171 tokens per turn across 3 enabled plugins. 10 MCP servers were not measured. ContextDiet
-  recommended nothing to turn off, so the saving was ≈0.
+  recommended nothing to turn off.
 - **A `/context` breakdown of one long Claude app session (1M-context model).** 174.6k tokens per
   turn: system prompt 73.4k (42%), loaded MCP tool definitions 40.7k (23%), messages 39.4k (23%),
   skills 10.5k (6%, of which the maintainer's own plugins ≈5k), other system tools ≈10.5k (6%). A
