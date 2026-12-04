@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A Claude Code plugin that finds the skills, plugins, MCP servers and memory files you pay for on every turn, shows what a project does not need, and switches those off for that project, with a backup and an undo.
+  Two plugins for Claude Code and the Claude app. In Claude Code, ContextDiet finds the skills, plugins, MCP servers and memory files you pay for on every turn, shows what a project does not need, and switches those off for that project, with a backup and an undo. In the Claude app, its companion skill reads a <code>/context</code> breakdown and tells you what to turn off and when to start a new chat.
 </p>
 
 <p align="center">

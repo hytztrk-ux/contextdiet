@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  Her turda bedelini ödediğiniz skill, eklenti, MCP sunucusu ve bellek dosyalarını bulan, projenin neye ihtiyacı olmadığını gösteren ve bunları yalnızca o proje için, yedek alarak ve geri alınabilir biçimde kapatan bir Claude Code eklentisi.
+  Claude Code ve Claude uygulaması için iki eklenti. Claude Code'da ContextDiet: Her turda bedelini ödediğiniz skill, eklenti, MCP sunucusu ve bellek dosyalarını bulan, projenin neye ihtiyacı olmadığını gösteren ve bunları yalnızca o proje için, yedek alarak ve geri alınabilir biçimde kapatan bir Claude Code eklentisi. Claude uygulamasında ise yardımcı skill, <code>/context</code> dökümünü okuyup neyi kapatmanız gerektiğini ve ne zaman yeni sohbet açmanız gerektiğini söyler.
 </p>
 
 <p align="center">
