@@ -10,6 +10,7 @@ mod report;
 mod rules;
 mod settings;
 mod state;
+mod statusline;
 mod transcript;
 
 use clap::{Parser, Subcommand};
@@ -65,6 +66,8 @@ enum Command {
         #[command(subcommand)]
         action: ProfileAction,
     },
+    /// One-line status for Claude Code's statusLine setting (JSON on stdin)
+    Statusline,
     /// Claude Code hook entry points
     Hook {
         #[command(subcommand)]
@@ -285,6 +288,10 @@ fn main() -> ExitCode {
                 model,
             } => profile::save_cmd(project, share, &model),
         },
+        Command::Statusline => {
+            statusline::run();
+            ExitCode::SUCCESS
+        }
         Command::Hook { event } => {
             match event {
                 HookEvent::SessionStart => hook::session_start(),

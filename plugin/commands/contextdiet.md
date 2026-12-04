@@ -11,8 +11,9 @@ Run commands with the Bash tool in the current project directory. Launcher: `sh 
 - apply: run `CD apply --dry-run` and show it. Ask the user to confirm. Only after a clear yes, run `CD apply --yes` and show it. Otherwise stop.
 - undo: run `CD undo`.
 - settings: no further arguments: `CD config get`. One argument KEY: `CD config get KEY`. KEY VALUE: `CD config set KEY VALUE`.
-- status: do not run anything and do not edit any settings file. Explain: Claude Code plugins cannot ship a status line; it is a user setting (`statusLine` in `~/.claude/settings.json`) that receives session JSON on stdin (including `context_window.used_percentage`) and prints one line. ContextDiet has no status-line script yet, so there is nothing to install. Show the shape for the user to fill in by hand (back up `settings.json` first):
-  `"statusLine": {"type": "command", "command": "<path to your script>"}`
+- status: do not run anything and do not edit any settings file. Explain: Claude Code plugins cannot ship a status line; it is a user setting (`statusLine` in `~/.claude/settings.json`) that receives session JSON on stdin and prints one line. `CD statusline` is that script: it prints context fill and the fixed per-turn cost, e.g. `ctx 43% · fixed ≈12.4k`, and appends ` · /compact` once the fill reaches the configured `compact_threshold`. It reads no transcript and costs no model tokens. Show this snippet for the user to add by hand, with `<plugin root>` replaced by the real plugin root path (forward slashes) and `settings.json` backed up first:
+  `"statusLine": {"type": "command", "command": "sh \"<plugin root>/bin/cdiet\" statusline"}`
+  Change `settings.json` only if the user clearly asks and approves; then back it up first, keep every other key, and never replace an existing `statusLine` without asking.
 - profile: decides items the rules are unsure about, once per project.
   1. Run `CD profile candidates`. If its `profile` is not null and `--redo` was not given, show the profile (model, date, decisions) and stop.
   2. If `items` is empty, say so and stop.
