@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/contextdiet"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
