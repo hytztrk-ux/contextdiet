@@ -1,6 +1,6 @@
 # ContextDiet — Tasarım Dokümanı
 
-Tarih: 2026-12-04 · Sahibi: Hayati Öztürk (hytztrk-ux) · Durum: taslak, onay bekliyor
+Tarih: 2026-12-04 · Sahibi: Hayati Öztürk (hytztrk-ux) · Durum: onaylandı (2026-12-04)
 
 > İsim: ContextDiet (Hayati seçti, 2026-12-04). Depo ve komut adı: `contextdiet`.
 
@@ -222,6 +222,12 @@ açıksa bağlam yüzdesini de gösterir.
    gerçekte neyi yüklediğini doğrudan göremez. Bu yüzden, mümkünse yerel oturum kayıtlarından
    kapatılan bir skill'in hâlâ listede görünüp görünmediğine bakılır. Göremiyorsa kullanıcıya
    `/context` ile kontrol etmesi söylenir. Bu sınır README'de açıkça yazılır.
+
+### 8.8 Yayın öncesi gerçek test (Hayati ile kararlaştırıldı)
+
+Eklenti önce Hayati'nin kendi bilgisayarında (haftalık kotanın ≈%17'sini eklentilere
+harcayan kurulum) denenir. Önce/sonra farkı `/context` ile gerçek rakamlarla ölçülür.
+README'ye sadece ölçülen rakamlar yazılır; fark küçük çıkarsa bu açıkça söylenir.
 
 ## 9. Builder'a bırakılanlar
 
