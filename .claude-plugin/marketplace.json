@@ -1,7 +1,9 @@
 {
   "name": "contextdiet",
   "description": "ContextDiet: trim the skills, plugins and MCP servers Claude loads on every turn.",
-  "owner": { "name": "Hayati Öztürk" },
+  "owner": {
+    "name": "Hayati Öztürk"
+  },
   "plugins": [
     {
       "name": "contextdiet",
@@ -12,6 +14,11 @@
         "path": "plugin",
         "ref": "release"
       }
+    },
+    {
+      "name": "contextdiet-app",
+      "source": "./app",
+      "description": "Skill-only companion for the Claude app (chat and Cowork): explains a /context breakdown and what to turn off."
     }
   ]
 }

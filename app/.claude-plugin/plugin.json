@@ -1,0 +1,7 @@
+{
+  "name": "contextdiet-app",
+  "description": "Read a /context breakdown and say what is re-read every turn, what you can turn off, and when to start a new chat. Skill only: works in Claude chat, Cowork and Claude Code.",
+  "author": { "name": "Hayati Öztürk" },
+  "homepage": "https://github.com/hytztrk-ux/contextdiet",
+  "license": "MIT"
+}
