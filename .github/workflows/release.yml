@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and release, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+  # Release binaries must stay small: the plugin ships them inside its tree.
+  MAX_BYTES: "3145728"
+
+jobs:
+  build:
+    name: Build ${{ matrix.dir }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            dir: linux-x64
+            bin: contextdiet
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            dir: linux-arm64
+            bin: contextdiet
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            dir: macos-x64
+            bin: contextdiet
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            dir: macos-arm64
+            bin: contextdiet
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            dir: windows-x64
+            bin: contextdiet.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p contextdiet
+
+      - name: Check size (at most 3 MB)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
+        run: |
+          set -eu
+          file="target/${TARGET}/release/${BIN}"
+          size=$(wc -c < "$file" | tr -d '[:space:]')
+          echo "${file}: ${size} bytes (limit ${MAX_BYTES})"
+          if [ "$size" -gt "$MAX_BYTES" ]; then
+            echo "::error::${BIN} for ${TARGET} is ${size} bytes, over the ${MAX_BYTES} byte limit"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.dir }}
+          path: target/${{ matrix.target }}/release/${{ matrix.bin }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release branch and GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: ${{ runner.temp }}/dist
+
+      - name: Place binaries into plugin/bin
+        shell: bash
+        run: |
+          set -eu
+          dist="${RUNNER_TEMP}/dist"
+          for d in linux-x64 linux-arm64 macos-x64 macos-arm64; do
+            mkdir -p "plugin/bin/${d}"
+            cp "${dist}/bin-${d}/contextdiet" "plugin/bin/${d}/contextdiet"
+            chmod +x "plugin/bin/${d}/contextdiet"
+          done
+          mkdir -p plugin/bin/windows-x64
+          cp "${dist}/bin-windows-x64/contextdiet.exe" plugin/bin/windows-x64/contextdiet.exe
+          ls -l plugin/bin/*/
+
+      - name: Update the release branch (one commit, tag tree plus binaries)
+        shell: bash
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan release-build
+          # A workflow token may not create or change workflow files, and the
+          # plugin does not need them.
+          git rm -r -q --cached .github/workflows
+          git add -A
+          git commit -q -m "release ${VERSION}: plugin tree with prebuilt binaries"
+          git push --force origin HEAD:refs/heads/release
+
+      - name: Attach binaries to the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          assets="${RUNNER_TEMP}/assets"
+          mkdir -p "$assets"
+          for d in linux-x64 linux-arm64 macos-x64 macos-arm64; do
+            cp "plugin/bin/${d}/contextdiet" "${assets}/contextdiet-${d}"
+          done
+          cp plugin/bin/windows-x64/contextdiet.exe "${assets}/contextdiet-windows-x64.exe"
+          (cd "$assets" && sha256sum contextdiet-* > SHA256SUMS)
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "$assets"/* --clobber
+          else
+            gh release create "$VERSION" "$assets"/* --title "$VERSION" --generate-notes --verify-tag
+          fi
