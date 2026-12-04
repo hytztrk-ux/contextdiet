@@ -24,6 +24,16 @@ impl ClaudePaths {
     }
 }
 
+impl ClaudePaths {
+    /// `.claude.json` next to the user dir (`~/.claude.json` by default).
+    pub fn claude_json(&self) -> PathBuf {
+        match self.user_dir.parent() {
+            Some(p) => p.join(".claude.json"),
+            None => PathBuf::from(".claude.json"),
+        }
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     resolve_home(
         std::env::var_os("USERPROFILE"),
@@ -109,6 +119,19 @@ mod tests {
     #[test]
     fn both_empty_is_none() {
         assert_eq!(resolve_home(Some(OsString::new()), None, true), None);
+    }
+
+    #[test]
+    fn claude_json_is_next_to_user_dir() {
+        let mk = |u: &str| ClaudePaths {
+            user_dir: PathBuf::from(u),
+            project_dir: PathBuf::from("p"),
+        };
+        assert_eq!(
+            mk("/home/u/.claude").claude_json(),
+            PathBuf::from("/home/u/.claude.json")
+        );
+        assert_eq!(mk(".claude").claude_json(), PathBuf::from(".claude.json"));
     }
 
     #[test]

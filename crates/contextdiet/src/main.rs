@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 mod estimate;
 #[allow(dead_code)]
+mod inventory;
+#[allow(dead_code)]
 mod jsonfile;
 #[allow(dead_code)]
 mod paths;

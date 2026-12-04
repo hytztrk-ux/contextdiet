@@ -132,3 +132,8 @@ Recommendation (needs the Task-1 smoke test on all three OSes before it is relie
 
 ## Status
 DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path), F8 verified. UNVERIFIED items: (a) `systemMessage` rendering on SessionStart and Stop (and Stop plain stdout); (b) `installed_plugins.json` full schema; (c) `~/.claude.json` exact keys for `disabledMcpServers` and user-scope `mcpServers`; (d) transcript `usage` field names and context-window size in transcript, streaming duplicates; (e) Windows without Git Bash, non-ASCII paths, exec bit after plugin copy, hook-PATH lookup of `bin/`; (f) plugin-shipped statusLine (no key found, absence only); (g) `${CLAUDE_PLUGIN_ROOT}` inside skill ``!`...` `` commands. Each needs a Task-1 empirical smoke test on a real install. Commit step intentionally not done (no git commands allowed; commit message when done: `docs: add verified Claude Code facts` with the Co-Authored-By and Claude-Session trailers from the attribution reminder).
+
+## Task 3 inventory notes
+- Item ids: `skill:<n>` (user), `skill:project:<n>`, `skill:<pluginid>:<n>`, `plugin:<id>`, `mcp:<n>`, `mcp:plugin:<plugin>:<n>`, `memory:<path>`.
+- `ClaudePaths::claude_json()` = `<user_dir parent>/.claude.json`. `inventory::collect_with_managed` takes an injectable managed-settings dir (tests).
+- Test fixtures: `crates/contextdiet/tests/common/mod.rs`, included via `#[path]` (crate is bin-only).
