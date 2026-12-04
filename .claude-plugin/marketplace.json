@@ -1,0 +1,17 @@
+{
+  "name": "contextdiet",
+  "description": "ContextDiet: trim the skills, plugins and MCP servers Claude loads on every turn.",
+  "owner": { "name": "Hayati Öztürk" },
+  "plugins": [
+    {
+      "name": "contextdiet",
+      "description": "Cut Claude token use: find the installed skills, plugins and MCP servers a project does not need, and switch them off per project (with undo).",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/hytztrk-ux/contextdiet.git",
+        "path": "plugin",
+        "ref": "release"
+      }
+    }
+  ]
+}

@@ -105,7 +105,8 @@ pub fn session_start_message(paths: &ClaudePaths, today: &str) -> Option<String>
     let settings = Settings::load(paths);
     let items = inventory::collect(paths, &settings);
     let traits = crate::rules::detect(&paths.project_dir);
-    let report = report::build(&items, &traits, Vec::new());
+    let profile = crate::rules::load_profile(&paths.project_dir);
+    let report = report::build(&items, &traits, Vec::new(), profile.as_ref());
 
     let mut known: Vec<String> = items
         .iter()

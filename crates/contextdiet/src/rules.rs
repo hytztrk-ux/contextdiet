@@ -2,8 +2,9 @@
 //! keep / disable / unsure verdict.
 
 use crate::inventory::{Item, Kind, Toggle};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectTraits {
@@ -216,10 +217,129 @@ pub fn recommend(item: &Item, traits: &ProjectTraits) -> (Verdict, &'static str)
     (v, reason)
 }
 
+/// One keep / off decision for an item the rules were unsure about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    pub id: String,
+    pub keep: bool,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// A project profile: decisions made once (by a model, approved by the user)
+/// and stored in the project so every later scan gives the same answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub model: String,
+    pub date: String,
+    pub decisions: Vec<Decision>,
+}
+
+/// `<project>/.claude/contextdiet.local.json` (personal) or `contextdiet.json` (shared).
+pub fn profile_path(project_dir: &Path, shared: bool) -> PathBuf {
+    let name = if shared {
+        "contextdiet.json"
+    } else {
+        "contextdiet.local.json"
+    };
+    project_dir.join(".claude").join(name)
+}
+
+/// The local profile wins over the shared one. A missing, unreadable or
+/// malformed file counts as absent (it falls through to the next one).
+pub fn load_profile(project_dir: &Path) -> Option<Profile> {
+    [false, true].into_iter().find_map(|shared| {
+        let v = crate::jsonfile::read(&profile_path(project_dir, shared))
+            .ok()
+            .flatten()?;
+        serde_json::from_value(v).ok()
+    })
+}
+
+/// Like [`recommend`], but an `Unsure` item the profile names is decided by it:
+/// keep stays `Keep`, anything else becomes `Disable` (still subject to the
+/// enabled / locked / switchable gate). Rule-based verdicts are never overridden.
+pub fn recommend_profiled(
+    item: &Item,
+    traits: &ProjectTraits,
+    profile: Option<&Profile>,
+) -> (Verdict, &'static str) {
+    let (v, reason) = recommend(item, traits);
+    if v != Verdict::Unsure {
+        return (v, reason);
+    }
+    let Some(d) = profile.and_then(|p| p.decisions.iter().find(|d| d.id == item.id)) else {
+        return (v, reason);
+    };
+    if d.keep {
+        return (Verdict::Keep, "profile-keep");
+    }
+    if !item.enabled {
+        return (Verdict::Keep, "already-off");
+    }
+    if item.locked || item.toggle == Toggle::None {
+        return (Verdict::Keep, "cannot-disable");
+    }
+    (Verdict::Disable, "profile-off")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::inventory::Origin;
+
+    fn profile(id: &str, keep: bool) -> Profile {
+        Profile {
+            model: "m".into(),
+            date: "2026-12-04".into(),
+            decisions: vec![Decision {
+                id: id.into(),
+                keep,
+                reason: String::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn profile_decides_unsure_items_only() {
+        let t = traits(&["rust"]);
+        let i = item(Kind::Skill, "alpha", "Does something");
+        let off = profile("x:alpha", false);
+        assert_eq!(recommend_profiled(&i, &t, None).0, Verdict::Unsure);
+        assert_eq!(
+            recommend_profiled(&i, &t, Some(&off)),
+            (Verdict::Disable, "profile-off")
+        );
+        assert_eq!(
+            recommend_profiled(&i, &t, Some(&profile("x:alpha", true))),
+            (Verdict::Keep, "profile-keep")
+        );
+        // Not named: stays Unsure. Rule-decided items are not overridden.
+        assert_eq!(
+            recommend_profiled(&i, &t, Some(&profile("x:other", false))).0,
+            Verdict::Unsure
+        );
+        let php = item(Kind::Skill, "php-x", "");
+        assert_eq!(
+            recommend_profiled(&php, &t, Some(&profile("x:php-x", true))).0,
+            Verdict::Disable
+        );
+    }
+
+    #[test]
+    fn profile_off_respects_locked_toggle_none_and_disabled() {
+        let t = traits(&["rust"]);
+        let p = profile("x:alpha", false);
+        let mut i = item(Kind::Skill, "alpha", "Does something");
+        i.locked = true;
+        assert_eq!(recommend_profiled(&i, &t, Some(&p)).0, Verdict::Keep);
+        let mut i = item(Kind::Skill, "alpha", "Does something");
+        i.toggle = Toggle::None;
+        assert_eq!(recommend_profiled(&i, &t, Some(&p)).0, Verdict::Keep);
+        let mut i = item(Kind::Skill, "alpha", "Does something");
+        i.enabled = false;
+        assert_eq!(recommend_profiled(&i, &t, Some(&p)).0, Verdict::Keep);
+    }
 
     fn item(kind: Kind, name: &str, desc: &str) -> Item {
         Item {

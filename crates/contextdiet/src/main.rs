@@ -5,6 +5,7 @@ mod hook;
 mod inventory;
 mod jsonfile;
 mod paths;
+mod profile;
 mod report;
 mod rules;
 mod settings;
@@ -59,6 +60,11 @@ enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Decide the items the rules are unsure about, once per project
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
     /// Claude Code hook entry points
     Hook {
         #[command(subcommand)]
@@ -75,6 +81,28 @@ enum ConfigAction {
         key: String,
         #[arg(allow_hyphen_values = true)]
         value: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    /// Print project traits and the undecided items as JSON
+    Candidates {
+        /// Project directory (default: current directory)
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+    },
+    /// Save decisions (JSON array on stdin) as the project profile
+    Save {
+        /// Project directory (default: current directory)
+        #[arg(long, value_name = "DIR")]
+        project: Option<PathBuf>,
+        /// Write the shared `.claude/contextdiet.json` instead of the local file
+        #[arg(long)]
+        share: bool,
+        /// Name of the model that made the decisions
+        #[arg(long, value_name = "NAME")]
+        model: String,
     },
 }
 
@@ -96,7 +124,8 @@ fn scan(project: Option<PathBuf>, json: bool) -> ExitCode {
         .iter()
         .map(ToString::to_string)
         .collect();
-    let report = report::build(&items, &traits, problems);
+    let profile = rules::load_profile(&paths.project_dir);
+    let report = report::build(&items, &traits, problems, profile.as_ref());
     if json {
         println!("{}", report::render_json(&report));
     } else {
@@ -248,6 +277,14 @@ fn main() -> ExitCode {
         } => apply_cmd(project, dry_run, yes, only),
         Command::Undo { project } => undo_cmd(project),
         Command::Config { action } => config_cmd(action),
+        Command::Profile { action } => match action {
+            ProfileAction::Candidates { project } => profile::candidates_cmd(project),
+            ProfileAction::Save {
+                project,
+                share,
+                model,
+            } => profile::save_cmd(project, share, &model),
+        },
         Command::Hook { event } => {
             match event {
                 HookEvent::SessionStart => hook::session_start(),

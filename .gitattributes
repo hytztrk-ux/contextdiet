@@ -1,0 +1,2 @@
+plugin/bin/cdiet text eol=lf
+*.md text eol=lf

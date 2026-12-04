@@ -142,7 +142,8 @@ pub fn current_report(paths: &ClaudePaths) -> Report {
         .iter()
         .map(ToString::to_string)
         .collect();
-    report::build(&items, &traits, problems)
+    let profile = rules::load_profile(&paths.project_dir);
+    report::build(&items, &traits, problems, profile.as_ref())
 }
 
 /// Parse the target file. `Ok(None)` when it does not exist; an unreadable,
@@ -731,7 +732,7 @@ mod tests {
     }
 
     fn report_with(items: Vec<Item>) -> Report {
-        let mut r = report::build(&[], &ProjectTraits::default(), Vec::new());
+        let mut r = report::build(&[], &ProjectTraits::default(), Vec::new(), None);
         r.recommendations = items
             .into_iter()
             .map(|item| report::Rec {

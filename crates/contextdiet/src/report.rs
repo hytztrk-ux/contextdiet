@@ -1,7 +1,7 @@
 //! The scan report: totals, recommendations, text and JSON rendering.
 
 use crate::inventory::{Item, Kind, Origin, Toggle};
-use crate::rules::{ProjectTraits, Verdict, raw_verdict, recommend};
+use crate::rules::{Profile, ProjectTraits, Verdict, raw_verdict, recommend_profiled};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,15 +77,31 @@ pub struct Report {
     pub unsure: usize,
     pub problems: Vec<String>,
     pub traits: ProjectTraits,
+    /// (model, date) of the profile that decided the unsure items, if any.
+    pub profile: Option<(String, String)>,
     pub has_mcp: bool,
     pub item_count: usize,
 }
 
-fn is_plugin_child_skill(i: &Item) -> bool {
+pub fn is_plugin_child_skill(i: &Item) -> bool {
     i.kind == Kind::Skill && matches!(i.origin, Origin::Plugin(_))
 }
 
-pub fn build(items: &[Item], traits: &ProjectTraits, problems: Vec<String>) -> Report {
+/// Enabled, counted items the rules alone cannot decide (profile ignored).
+pub fn unsure_items<'a>(items: &'a [Item], traits: &ProjectTraits) -> Vec<&'a Item> {
+    items
+        .iter()
+        .filter(|i| i.enabled && !is_plugin_child_skill(i))
+        .filter(|i| recommend_profiled(i, traits, None).0 == Verdict::Unsure)
+        .collect()
+}
+
+pub fn build(
+    items: &[Item],
+    traits: &ProjectTraits,
+    problems: Vec<String>,
+    profile: Option<&Profile>,
+) -> Report {
     let counted: Vec<&Item> = items
         .iter()
         .filter(|i| i.enabled && !is_plugin_child_skill(i))
@@ -114,7 +130,7 @@ pub fn build(items: &[Item], traits: &ProjectTraits, problems: Vec<String>) -> R
     let mut cannot_disable = Vec::new();
     let mut unsure = 0;
     for i in &counted {
-        let (verdict, reason) = recommend(i, traits);
+        let (verdict, reason) = recommend_profiled(i, traits, profile);
         match verdict {
             Verdict::Disable => recommendations.push(Rec {
                 item: (*i).clone(),
@@ -153,12 +169,13 @@ pub fn build(items: &[Item], traits: &ProjectTraits, problems: Vec<String>) -> R
         unsure,
         problems,
         traits: traits.clone(),
+        profile: profile.map(|p| (p.model.clone(), p.date.clone())),
         has_mcp: items.iter().any(|i| i.kind == Kind::McpServer),
         item_count: items.len(),
     }
 }
 
-fn kind_key(k: Kind) -> &'static str {
+pub fn kind_key(k: Kind) -> &'static str {
     match k {
         Kind::Skill => "skill",
         Kind::Plugin => "plugin",
@@ -230,6 +247,7 @@ pub fn render_json(r: &Report) -> String {
             "languages": r.traits.languages,
             "markers": r.traits.markers,
         },
+        "profile": r.profile.as_ref().map(|(m, d)| json!({"model": m, "date": d})),
     });
     serde_json::to_string_pretty(&v).expect("report serializes")
 }
@@ -247,6 +265,7 @@ struct Text {
     problems: &'static str,
     mcp_note: &'static str,
     savings: &'static str,
+    profile: &'static str,
     hint: &'static str,
     tokens: &'static str,
 }
@@ -264,6 +283,7 @@ const EN: Text = Text {
     problems: "Problems",
     mcp_note: "Note: MCP tool definitions are loaded on demand by Claude Code's tool search and are not counted here.",
     savings: "Total savings",
+    profile: "Unsure items: profile decided by {model} on {date}",
     hint: "Run `/contextdiet apply` to apply the recommendations.",
     tokens: "tokens",
 };
@@ -281,6 +301,7 @@ const TR: Text = Text {
     problems: "Sorunlar",
     mcp_note: "Not: MCP araç tanımları Claude Code'un araç aramasıyla ihtiyaç anında yüklenir, bu yüzden buradaki toplama dahil değildir.",
     savings: "Toplam tasarruf",
+    profile: "Emin olunamayanlar: profili {model} belirledi, tarih {date}",
     hint: "Önerileri uygulamak için `/contextdiet apply` komutunu çalıştırın.",
     tokens: "jeton",
 };
@@ -317,7 +338,13 @@ fn reason_text(key: &str, lang: Lang) -> String {
             Lang::En => format!("is about {fam}, which this project does not use"),
             Lang::Tr => format!("{fam} ile ilgili, bu proje ise {fam} kullanmıyor"),
         },
-        None => key.to_string(),
+        None => match (key, lang) {
+            ("profile-keep", Lang::En) => "kept by the project profile".into(),
+            ("profile-keep", Lang::Tr) => "proje profili tarafından korunuyor".into(),
+            ("profile-off", Lang::En) => "switched off by the project profile".into(),
+            ("profile-off", Lang::Tr) => "proje profili tarafından kapatılıyor".into(),
+            _ => key.to_string(),
+        },
     }
 }
 
@@ -397,6 +424,12 @@ pub fn render_text(r: &Report, lang: Lang) -> String {
     }
 
     o.push('\n');
+    if let Some((model, date)) = &r.profile {
+        o.push_str(&format!(
+            "{}\n",
+            t.profile.replace("{model}", model).replace("{date}", date)
+        ));
+    }
     if r.has_mcp {
         o.push_str(&format!("{}\n", t.mcp_note));
     }

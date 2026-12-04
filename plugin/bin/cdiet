@@ -1,0 +1,30 @@
+#!/bin/sh
+# ContextDiet launcher: runs the prebuilt binary that matches this machine.
+# Hooks must never break a session, so a missing binary is silent for `hook`.
+dir=$(cd "$(dirname "$0")" && pwd)
+ext=""
+case "$(uname -s)" in
+Linux) os=linux ;;
+Darwin) os=macos ;;
+MINGW* | MSYS* | CYGWIN*) os=windows ext=".exe" ;;
+*) os=unknown ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) arch=x64 ;;
+arm64 | aarch64) arch=arm64 ;;
+*) arch=unknown ;;
+esac
+if [ "$os" = windows ]; then
+  target=windows-x64
+else
+  target="$os-$arch"
+fi
+bin="$dir/$target/contextdiet$ext"
+if [ ! -f "$bin" ]; then
+  if [ "${1-}" = hook ]; then
+    exit 0
+  fi
+  echo "contextdiet: no binary for this platform: $bin is missing" >&2
+  exit 1
+fi
+exec "$bin" "$@"
