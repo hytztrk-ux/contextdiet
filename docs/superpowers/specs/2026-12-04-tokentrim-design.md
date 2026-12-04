@@ -69,7 +69,7 @@ Bu üç adımdan biri eksikse kullanıcı bir kere dener ve bırakır.
 - Skill dosyalarının içeriğini düzenlemek, açıklamaları otomatik kısaltmak (başkasının
   dosyasını değiştirmek riskli; v2'de "öneri" olarak gelebilir).
 - MCP sunucularına bağlanıp gerçek araç sayısını ölçmek (ağ/süreç başlatma gerektirir).
-- Her mesajda araya giren uyarılar.
+- Her mesajda araya giren uyarılar (compact uyarısı dahil: eşik başına bir kez).
 
 ## 5. Anti-hedefler (çalışsa bile başarısızlık sayılır)
 
@@ -180,6 +180,26 @@ da önerir.
 Eklentiler kullanıcının `statusLine` ayarını kendisi değiştirmemeli. `/tokentrim status`
 komutu kullanıcıya durum satırına eklenecek tek satırı gösterir ve onay verirse ekler
 (yedekli). Varsayılan olarak kapalı.
+
+### 8.6b Uzun oturum / compact uyarısı (Hayati'nin isteği)
+
+Uzun oturumda her yeni mesaj, o ana kadarki bütün konuşmayı yeniden işler; oturum uzadıkça
+her mesaj pahalılaşır. Claude Code kendiliğinden compact'ı ancak bağlam neredeyse dolunca
+yapar. `/compact` aynı oturumda kalır, konuşmanın yerine özeti koyar; kopyala-yapıştır veya
+yeni sohbet gerekmez. Eklenti doğru anda kullanıcıyı uyarır:
+
+1. **Eşik uyarısı:** Bağlam doluluğu **%60**'a ulaşınca (varsayılan; kullanıcı
+   `/tokentrim settings` ile değiştirir) "şimdi `/compact` yapsan sonraki her mesaj
+   ≈N token daha ucuz olur" der. Aynı oturumda eşik başına bir kez.
+2. **"İş bitti" önerisi:** Bir iş tamamlanmış görünüyorsa "bu iş bitmiş gibi, şimdi
+   compact yapmak iyi olur" der. Sinyaller (builder seçer, en az biri): görev listesinin
+   tamamlanması, commit/PR atılması, testlerin geçmesi. Bağlam küçükse (ör. %25 altı)
+   önerilmez.
+
+Uygulama: Hook'lar (ör. `Stop` / `UserPromptSubmit`) binary'yi çalıştırır; binary oturum
+kaydındaki (transcript) son kullanım bilgisinden doluluğu hesaplar. Uyarı kullanıcıya
+gösterilen mesaj olarak verilir, modelin context'ine eklenmez (sıfır token). Durum satırı
+açıksa bağlam yüzdesini de gösterir.
 
 ### 8.7 Kontrolden çıkan kararlar (benim kararlarım — Hayati onaylarken kontrol etsin)
 
