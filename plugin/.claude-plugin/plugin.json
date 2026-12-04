@@ -1,0 +1,8 @@
+{
+  "name": "contextdiet",
+  "description": "Cut Claude token use: find the installed skills, plugins and MCP servers a project does not need, and switch them off per project (with undo).",
+  "author": { "name": "Hayati Öztürk" },
+  "homepage": "https://github.com/hytztrk-ux/contextdiet",
+  "repository": "https://github.com/hytztrk-ux/contextdiet",
+  "license": "MIT"
+}
