@@ -1,0 +1,134 @@
+# ContextDiet: verified Claude Code facts (Task 0)
+
+Researched 2026-12-04 from https://code.claude.com/docs/en/ (WebFetch; curl to the docs host is blocked by the sandbox proxy, so every fact comes from WebFetch summaries, which paraphrase long pages). Quotes marked "doc:" are verbatim. UNVERIFIED = not confirmed in docs, with what was tried.
+
+## Facts
+
+### F1 Manifests (plugins/manifest-reference.md, plugins/marketplace-reference.md, plugins/create-marketplace.md)
+- plugin.json at `.claude-plugin/plugin.json`. Only `name` required (doc: "`name` is the only required key"); manifest itself optional. Top-level unknown keys are stripped (warning). `name` kebab-case; names starting `claude-`, `anthropic-`, `cc-plugin-` etc. are an ERROR in `claude plugin validate`, so the plugin must NOT be named `claude-*`. Recommended: `version`, `description`, `author{name}`.
+- marketplace.json at `<root>/.claude-plugin/marketplace.json`. Required: `name`, `owner` (`owner.name` required), `plugins[]`. Entry requires `name` and `source`. Marketplace name chars: letters, digits, `.` `_` `-`; any non-ASCII char in the marketplace name is rejected as impersonation.
+- Relative subdir (resolves from marketplace root, must start `./`, no `..`, forward slashes):
+  `{ "name": "contextdiet", "source": "./plugin", "description": "..." }`
+- Git ref/branch (also `url`, `git-subdir`): `ref` = branch or tag, `sha` = full 40-char sha.
+  `{ "name": "formatter", "source": { "source": "github", "repo": "your-org/formatter", "ref": "v2.0.0", "sha": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0" } }`
+  `{ "source": "git-subdir", "url": "https://github.com/your-org/monorepo.git", "path": "tools/formatter" }`
+- Entry `name` must equal plugin.json `name` (else "Plugin ... not found in marketplace"). Entry `version` loses to plugin.json `version`; if neither set, version = git sha (updates track commits). A pinned `version` string pins users until changed.
+- Install: `claude plugin marketplace add ./my-marketplace` (or `owner/repo`), `claude plugin install <name>@<marketplace>`, validate with `claude plugin validate <dir>` (`--strict` makes warnings fail).
+- Field-table `source: "."` for plugin at repo root is allowed; a subdir `./plugin` is also fine (marketplace submodule note: root plugins pull all submodules).
+
+### F2 Hide a skill/command from the model listing; arguments (skills.md, plugins/components.md)
+- Frontmatter key: `disable-model-invocation: true` (doc: "Description not in context, full skill loads when invoked"; user can still run `/plugin:name`). `user-invocable: false` is the opposite (listed, hidden from `/`).
+- Plugin `commands/<file>.md` -> `/<plugin>:<file>`; same frontmatter as skills (except `name`, `paths`). Plugin skill `skills/<dir>/SKILL.md` -> `/<plugin>:<dir>`.
+- Arguments: `$ARGUMENTS` (all), `$ARGUMENTS[N]` / `$N` (0-based), `$name` with frontmatter `arguments:`; `argument-hint: [issue-number]` is autocomplete only. Doc example: `Migrate the $ARGUMENTS[0] component from $ARGUMENTS[1] to $ARGUMENTS[2].` If no placeholder is present Claude Code appends `ARGUMENTS: <input>`. Quoting: `"hello world"` is one arg.
+- Shell injection in body: ``!`cmd` `` inline or a ```! fenced block; output replaces placeholder; failed command aborts the invocation; `disableSkillShellExecution: true` setting turns it off (placeholder becomes `[shell command execution disabled by policy]`). So a command body can run `` !`"${CLAUDE_PLUGIN_ROOT}/bin/..."` `` (UNVERIFIED that ${CLAUDE_PLUGIN_ROOT} resolves inside the ! command; doc only says it substitutes "anywhere in the Markdown body").
+- Listing budget: description + `when_to_use` truncated at 1,536 chars per skill in the listing.
+- `model:` in skill/command frontmatter = model for that turn (accepts /model values or `inherit`).
+
+### F3 Hooks (hooks.md, plugins/components.md)
+- Plugin file `hooks/hooks.json`, top-level `"hooks"` wrapper required (a file with only the event map fails to load). Optional top-level `description`.
+```json
+{ "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/x\" hook session-start", "timeout": 30 } ] } ] } }
+```
+  Matcher for SessionStart: `startup|resume|clear|compact|fork`. Plugin hooks register at session load and fire on their events (not tied to skill use). `/reload-plugins` or new session to pick up changes.
+- Events (all exist): SessionStart, UserPromptSubmit, Stop, StopFailure, SessionEnd, PreCompact, PostCompact, PreToolUse, PostToolUse, SubagentStop, Notification, MessageDisplay, etc.
+- Stdin common fields: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`, `prompt_id`, `scratchpad_dir`, `effort` (+ `agent_id`/`agent_type` in subagents). Doc caveat: "The transcript file is written asynchronously and may lag"; at Stop use `last_assistant_message` instead of reading the transcript.
+- SessionStart extra: `source` (startup|resume|clear|compact|fork), `model` (may be omitted), `agent_type`, `session_title`. UserPromptSubmit extra: `prompt`. Stop extra: `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons`.
+- Output rules (doc): exit 0 + single JSON object on stdout = parsed. Plain-text stdout on exit 0 is ADDED TO MODEL CONTEXT for `UserPromptSubmit`, `UserPromptExpansion`, `SessionStart`, `PostModelSwitch`; Stop is not in that list (plain stdout behavior on Stop is not documented = UNVERIFIED). Stderr on exit 0 is never seen by Claude. Exit 2: SessionStart "Shows stderr to user only"; UserPromptSubmit blocks the prompt; Stop prevents stopping (bad).
+- Universal JSON fields: `continue` (default true), `stopReason`, `suppressOutput` (doc: "Has no effect"), `systemMessage` (doc: "Warning message shown to the user"), `terminalSequence`. `hookSpecificOutput.additionalContext` goes INTO model context (wrapped in a system reminder, not shown as chat message); on Stop it makes Claude continue the turn ("Stop hook says: ..." shown in transcript).
+- Doc: "Every event accepts them, but some events discard them or deliver `systemMessage` somewhere other than the transcript. Each event's section says so." Events documented as DISCARDING systemMessage: Notification, Setup, InstructionsLoaded, MessageDisplay, SessionEnd, PreCompact, PostCompact, Elicitation, WorktreeCreate/Remove, ConfigChange. CwdChanged/FileChanged show it as a brief terminal notification. PreModelSwitch: "Claude Code shows the user any `systemMessage`". SessionStart, Stop, UserPromptSubmit sections do NOT say it is discarded (and do not say it is shown) = see Decisions.
+- Other: output strings capped 10,000 chars (spilled to file with 2,000-char preview). Stop has an 8-consecutive-continuation cap. `claude` hook timeout default 600s for command hooks.
+
+### F4 Hook command resolution and shells (hooks.md, plugins/manifest-reference.md)
+- `${CLAUDE_PLUGIN_ROOT}` = absolute path of installed version dir (changes every update; do not write state there). `${CLAUDE_PLUGIN_DATA}` = `~/.claude/plugins/data/<id>/`, `<id>` = plugin id with every char not letter/digit/`_`/`-` replaced by `-` (e.g. `contextdiet-contextdiet-marketplace`); created on first reference; survives updates. `${CLAUDE_PROJECT_DIR}` = project root. All three substitute in hook `command`/`args` and are also exported as env vars to hook processes (plus `CLAUDE_PLUGIN_OPTION_<KEY>`). Not present in env of Bash tool commands.
+- Shell form (no `args`): `sh -c` on macOS/Linux, Git Bash on Windows, PowerShell when Git Bash is not installed (`shell` field: "bash" | "powershell", default bash, or powershell on Windows without Git Bash; ignored when `args` set; `CLAUDE_CODE_GIT_BASH_PATH` to point at Git Bash). Doc: wrap `${CLAUDE_PLUGIN_ROOT}` in double quotes "so a path with spaces stays one word"; `claude plugin validate` warns if unquoted.
+- Exec form (`args` set): doc: "Claude Code resolves `command` as an executable on `PATH` and spawns it directly with `args` as the argument vector. There is no shell ... No shell tokenization happens on any platform." Placeholders substituted into `command` and each `args` element as plain strings. Windows: substituted paths are forward-slash (`C:/Users/you/...`) in shell form but KEEP native backslashes in exec form and PowerShell hooks.
+- Windows exec example (doc): `"command": "powershell.exe", "args": ["-NoProfile","-ExecutionPolicy","Bypass","-File","${CLAUDE_PROJECT_DIR}/.claude/hooks/block-rm.ps1"]`.
+- `bin/` in a plugin is added to PATH of the Bash tool (and sandbox-free PowerShell tool) while enabled, AFTER the user's PATH entries. Not documented for hook exec-form PATH lookup = UNVERIFIED.
+- Plugins with a top-level `bin/` are NOT installed by claude.ai/Cowork (Claude Code CLI only).
+
+### F5 Settings (settings.md, settings-reference.md, managed-settings.md, plugins/loading.md, skills.md, mcp.md)
+- Files: user `~/.claude/settings.json`; project `.claude/settings.json`; local `.claude/settings.local.json`; `~/.claude.json` (app state + MCP configs, not a settings file). `CLAUDE_CONFIG_DIR` relocates `~/.claude` and `~/.claude.json`. Windows `~` = `%USERPROFILE%`. JSON must be strict (no comments/trailing commas); edits apply live (file watcher).
+- Precedence high->low: managed, `--settings` flag, local, project, user. Lists (e.g. permissions.allow) merge. Managed `enabledPlugins` true force-enables, false blocks.
+- `enabledPlugins`: object mapping `"<plugin>@<marketplace>"` -> boolean. doc: `{ "enabledPlugins": { "code-formatter@team-tools": true, "experimental-features@personal": false } }`. For each id the value from the highest-precedence source that mentions the id wins (sources low->high: --add-dir, user, project, local, flag, managed). Set false in `.claude/settings.local.json` to opt out of a project-enabled plugin.
+- `skillOverrides` shape (doc): `{ "skillOverrides": { "legacy-context": "name-only", "deploy": "off" } }`; values `"on"` (name+description), `"name-only"`, `"user-invocable-only"` (hidden from model, in `/`), `"off"` (hidden everywhere); absent = on. **doc: "Overrides don't apply to plugin skills, which you manage through `/plugin`."** `/skills` menu writes to `.claude/settings.local.json`.
+- MCP per project: project `.mcp.json` servers: `enabledMcpjsonServers` (array of names), `disabledMcpjsonServers` (array; rejection wins over enable/enableAll), `enableAllProjectMcpServers` (bool). Servers disabled via `/mcp` toggle are recorded per project in `~/.claude.json` as `disabledMcpServers` (array; covers user, plugin, managed, claude.ai connector, default-on built-in servers) and `enabledMcpServers` (opt-in list for default-off built-ins). Exact JSON path inside `~/.claude.json` (presumably `projects["<abs path>"].disabledMcpServers`) = UNVERIFIED: doc says only "stored per project in ~/.claude.json". Policy keys also exist: `allowedMcpServers`, `deniedMcpServers: [{"serverName":"filesystem"}]`.
+- Managed settings file: macOS `/Library/Application Support/ClaudeCode/managed-settings.json`; Linux/WSL `/etc/claude-code/managed-settings.json`; Windows `C:\Program Files\ClaudeCode\managed-settings.json` (legacy `C:\ProgramData\ClaudeCode\` is NOT read). Drop-ins in `managed-settings.d/*.json` (alphabetical); `managed-mcp.json` alongside. Also MDM plist domain `com.anthropic.claudecode`, registry `HKLM\SOFTWARE\Policies\ClaudeCode` value `Settings`.
+- `disableSkillShellExecution`, `syncClaudeAiPlugins`, `pluginConfigs` (non-sensitive userConfig values) also exist.
+
+### F6 On-disk layout (plugins/loading.md, claude-directory.md, plugins/components.md, mcp.md)
+- Plugins root `~/.claude/plugins` (override `CLAUDE_CODE_PLUGIN_CACHE_DIR`): `installed_plugins.json`, `known_marketplaces.json` (per marketplace: `source`, `installLocation`, `lastUpdated`, `autoUpdate`), `cache/<marketplace>/<plugin>/<version>/` (= `${CLAUDE_PLUGIN_ROOT}`), `data/<plugin-id>/`, `marketplaces/<name>/`, `mcpb/`, `synced/` (claude.ai-synced, ids `<name>@synced`; stay under `~/.claude/plugins`), `.trash/`. Old version dirs get `.orphaned_at`, deleted after 14 days.
+- `installed_plugins.json`: doc says it "records each install with its `scope`, `installPath`, and `version`". Full JSON schema (top-level `version`, `plugins` map shape, `gitCommitSha`, `installedAt`) = UNVERIFIED: no schema example in official docs; searched plugins/loading.md, claude-directory.md, plugins/manifest-reference.md and web search (only leaked source dumps and GitHub issues turned up, not used). Treat as read-only, parse defensively, never write it.
+- Relative-path plugins from a LOCAL-path marketplace load in place from the source dir (no cache copy, `CLAUDE_PLUGIN_ROOT` = source dir). `--plugin-dir` plugins have id `<name>@inline`.
+- Plugin components: `skills/<n>/SKILL.md`, `commands/*.md`, `agents/*.md`, `hooks/hooks.json`, `.mcp.json` (shape `{ "mcpServers": { "db": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"] } } }`; shows as `plugin:<plugin>:<server>`, tools `mcp__plugin_<plugin>_<server>__<tool>`), `bin/`, `.lsp.json`, `monitors/monitors.json`, `output-styles/`.
+- SKILL.md frontmatter fields: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, `disallowed-tools`, `model`, `effort`, `context` (`fork`), `agent`, `background`, `hooks`, `paths`, `shell`, `metadata`, `license`, `compatibility`. Unknown keys silently ignored. Booleans accept yes/no/on/off/1/0.
+- `~/.claude.json`: MCP configs (local scope: `projects["/path/to/project"].mcpServers`; user scope also `~/.claude.json` but exact top-level key `mcpServers` not shown in fetched text = UNVERIFIED), trust decisions, account. Project MCP: `.mcp.json` at project root.
+- Transcripts: `~/.claude/projects/<project>/<session>.jsonl`; subagents in `<session>/subagents/`.
+
+### F7 Transcript and context fill (claude-directory.md, statusline.md; community doc for shape)
+- Official docs describe transcript only at a high level: entries `type: "assistant"`, `message` = full API response (`model`, `role`, `content`, `stop_reason`, `usage`), `requestId`, `uuid`, `parentUuid`. Exact `usage` field names inside the transcript are not documented officially = UNVERIFIED (source tried: claude-directory.md; a community format doc at evilpiepirate.org was also silent on usage names). Field names `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` ARE documented for the statusline `context_window.current_usage` object and are the standard API usage names; assume (and test against a real jsonl) they are the same in the transcript.
+- Definitive source of context fill: the statusLine stdin JSON (doc): `context_window.total_input_tokens` (= input + cache_creation + cache_read of the latest API response), `context_window.context_window_size` (e.g. 200000), `context_window.used_percentage` (percent of the AUTO-COMPACT window since v2.1.336; real fill = `total_input_tokens * 100 / context_window_size`), `context_window.remaining_percentage`, `context_window.current_usage{input_tokens,output_tokens,cache_creation_input_tokens,cache_read_input_tokens}` (null before first response and after /compact), `exceeds_200k_tokens` (fixed 200k threshold, not the real window), plus `transcript_path`, `model.display_name`.
+- Derivation from transcript (no official support): take the last assistant entry of the main chain (not subagent file), fill = input + cache_creation + cache_read (+ output of that response); window size is NOT in the transcript = UNVERIFIED; capture it from statusline JSON or ask the user to configure. Streaming duplicates sharing `message.id` and sidechain flags = UNVERIFIED.
+- Compaction: a user message beginning "This session is being continued from a previous conversation that ran out of context." marks each compaction.
+
+### F8 Agents and model choice (sub-agents.md, plugins/components.md)
+- Agent frontmatter `model:` accepts aliases `sonnet`, `opus`, `haiku`, `fable`, a full ID (e.g. `claude-opus-5-5`), or `inherit`; omitted = subagent model order. Resolution order (doc): 1) per-invocation `model` parameter that Claude passes on the Agent tool call (alias only, not full ID/`inherit`), 2) agent definition `model`, 3) `CLAUDE_CODE_SUBAGENT_MODEL` env, 4) main conversation model. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` makes Claude Code ignore both the definition and the per-call parameter.
+- A slash command/skill cannot pass a model to an agent mechanically; it can only instruct Claude in its body to spawn the agent with a given `model` alias (model-dependent behavior). Skill/command `model:` frontmatter applies to the invoking turn, `context: fork` + `agent:` runs it in a subagent type. Plugin agents support: `name`, `description`, `model`, `effort`, `maxTurns`, `autoCompactWindow`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation`, `color`; IGNORED: `permissionMode`, `hooks`, `mcpServers`, `initialPrompt`. Scoped name `<plugin>:<agent>`.
+
+### F9 Status line (statusline.md, settings-reference.md, plugins/manifest-reference.md)
+- Shape (doc): `{ "statusLine": { "type": "command", "command": "~/.claude/statusline.sh", "padding": 2 } }`; optional `refreshInterval` (seconds, min 1), `hideVimModeIndicator`. Command gets JSON on stdin, prints text (multi-line, ANSI, OSC 8 ok). Lives in user/project settings. Windows: Git Bash eats backslashes, so use forward slashes; PowerShell script via `"command": "powershell -NoProfile -File C:/Users/username/.claude/statusline.ps1"`.
+- A plugin CANNOT ship a status line: plugin.json field table (manifest-reference.md) and the components page list no `statusLine` key or settings file for plugins. UNVERIFIED only in the sense that I did not find an explicit "plugins cannot" sentence. Plan: a command (or SessionStart hook) must write `statusLine` into user settings, with consent, preserving an existing one.
+
+## Decisions
+
+### D-F4 Launcher (binary under plugin/bin/<os>-<arch>/, no Node/Python)
+Recommendation (needs the Task-1 smoke test on all three OSes before it is relied on):
+1. One hook command per event, shell form (no `args`), quoted root:
+   `"command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/cdiet\" hook session-start"`
+   Calling through `sh` avoids needing the exec bit (marketplace copy preserving mode is UNVERIFIED). Shell form is the only form that works with a launcher script (exec form needs a native executable on PATH).
+2. `bin/cdiet` is a POSIX sh script (about 15 lines): `d=$(dirname "$0")`; `case "$(uname -s)" in Linux) os=linux;; Darwin) os=macos;; MINGW*|MSYS*|CYGWIN*) os=windows;; esac`; map `uname -m` (`x86_64|amd64` -> `x86_64`, `arm64|aarch64` -> `aarch64`); `bin=$d/$os-$arch/contextdiet` (+ `.exe` on windows); if missing print a one-line message to stderr and `exit 0` (never block a session); `exec "$bin" "$@"`. Quote every expansion (spaces, non-ASCII: sh passes bytes through; only quoting matters). Never use the substituted path unquoted.
+3. Windows relies on Git Bash (Claude Code's default shell there). If Git Bash is absent, Claude Code falls back to PowerShell and `sh` is likely missing: the hook then fails with a non-blocking error (exit != 0,2). Mitigation: ship `bin/windows-x86_64/contextdiet.exe` and document "Git for Windows required"; do NOT try a polyglot .cmd/sh file (untested, PowerShell cannot run a quoted path without `&`). UNVERIFIED: behavior on Windows without Git Bash, non-ASCII home directories, and `${CLAUDE_PLUGIN_ROOT}` forward-slash form inside Git Bash.
+4. For slash commands run via the Bash tool, `bin/` is on PATH, so a command body can call `cdiet <sub>` bare (PATH shim). Alternative inside a skill body: ``!`sh "${CLAUDE_PLUGIN_ROOT}/bin/cdiet" status` `` (UNVERIFIED variable substitution inside the ! command).
+5. State (cache, logs, snapshots of settings) goes in `${CLAUDE_PLUGIN_DATA}` (survives updates), exported to the hook process as env `CLAUDE_PLUGIN_DATA`; the Rust binary reads the env var.
+6. Exit code discipline: always exit 0 from hooks except intentional cases; non-0/2 is a non-blocking error shown to the user; exit 2 on Stop would force another turn.
+
+### D-F3 Show a message to the user WITHOUT adding it to model context
+- SessionStart: print exactly one JSON object, no plain stdout text, no `additionalContext`:
+  `{"systemMessage":"ContextDiet: fixed load ~12.4k tokens (skills 4.1k, MCP 7.0k). Run /contextdiet:report"}` and exit 0.
+  Rationale: plain stdout and `additionalContext` are both injected into model context on SessionStart (doc). `systemMessage` is the documented "shown to the user" field and the SessionStart section does not say it is discarded. Whether it renders (transcript vs terminal) is UNVERIFIED for SessionStart: must be confirmed empirically in Task 1 (`claude --debug`, Ctrl+O transcript per hooks-guide).
+  Fallback if it does not render: write the message to stderr and `exit 2`? NO: doc says SessionStart exit 2 "Shows stderr to user only" (blocking not possible), so `echo msg >&2; exit 2` is the documented user-only channel for SessionStart. Use that only if systemMessage fails the smoke test.
+- Stop: there is NO documented user-only text channel. Documented Stop outputs: `decision:"block"`+`reason` (forces another turn, reaches Claude), `hookSpecificOutput.additionalContext` (reaches Claude, continues turn), exit 2 (forces continue). Universal `{"systemMessage":"..."}` + exit 0 is accepted by every event and Stop's section does not say it is discarded, so it is the best candidate, but "shown to user on Stop" is UNVERIFIED. Plain stdout on Stop with exit 0: undocumented, do not use. `suppressOutput` has no effect, do not rely on it.
+  Recommended Stop output: `{"systemMessage":"ContextDiet: context 74% full (148k/200k)"}` exit 0; must be smoke-tested; if it does not show, drop the Stop message and put the info in the statusline/`/contextdiet:status` instead. Never use `decision`/`additionalContext`/exit 2 on Stop.
+- UserPromptSubmit: same, JSON `{"systemMessage":"..."}` only; never plain stdout (it is added to context) and never `additionalContext`.
+- Always keep each string under 10,000 chars.
+
+### D-other
+- Trimming plugin skills cannot use `skillOverrides` (does not apply to plugin skills). Only levers for plugin-provided skills: disable the whole plugin (`enabledPlugins["<p>@<m>"]=false` in `.claude/settings.local.json` for per-project, or user settings), or edit the plugin's SKILL.md (cache dir is overwritten on update, so not durable). Non-plugin skills (`~/.claude/skills`, `.claude/skills`) CAN use `skillOverrides` (`name-only`, `user-invocable-only`, `off`).
+- ContextDiet's own commands must set `disable-model-invocation: true` so they cost 0 tokens in the listing.
+- Per-project MCP trimming: project `.mcp.json` servers via `disabledMcpjsonServers` in `.claude/settings.local.json` (documented); user/plugin/connector servers via `disabledMcpServers` in `~/.claude.json` (path UNVERIFIED), prefer instructing the user to toggle in `/mcp` unless verified.
+- Context window size: take from statusline JSON (`context_window.context_window_size`); default assumption 200000 only when unknown.
+- Statusline: opt-in `statusLine` installer command; never overwrite an existing one without confirmation.
+
+## Commands
+- Validate plugin: `claude plugin validate ./plugin`; marketplace: `claude plugin validate .` (add `--strict` in CI).
+- Local test loop: `claude plugin marketplace add .` then `claude plugin install contextdiet@<marketplace-name>`; or `claude --plugin-dir ./plugin` for a session (id `contextdiet@inline`). Local-path marketplace plugins load in place; edits apply at next session or `/reload-plugins`.
+- `claude plugin list`, `claude plugin details <name>`, `claude plugin marketplace remove <name>`, `claude doctor`, `/status` (setting sources), `/plugin` Errors tab, `claude --debug` (hooks log), Ctrl+O transcript view to see systemMessage.
+- Smoke test a hook by hand: `echo '{"session_id":"s","transcript_path":"/tmp/t.jsonl","cwd":"/tmp","hook_event_name":"SessionStart","source":"startup"}' | sh plugin/bin/cdiet hook session-start`.
+
+## Gotchas
+- Do not name the plugin/marketplace `claude-*`/`anthropic-*`; marketplace names with non-ASCII are rejected; `claudeai-*` reserved.
+- hooks.json needs the `{"hooks": {...}}` wrapper; plugin.json/marketplace.json unknown top-level keys only warn (a typo loads silently).
+- Entry name == manifest name. Relative `source` needs `./`, forward slashes only (backslash refused on macOS/Linux), no `..`.
+- `${CLAUDE_PLUGIN_ROOT}` changes per version; copied plugins cannot read paths above the plugin root (so `../shared` fails); put binaries inside `plugin/`.
+- Pinned `version` blocks updates; omit `version` for commit-tracking, or bump it each release.
+- Plain stdout from SessionStart/UserPromptSubmit goes to the model (costs tokens). Stderr on exit 0 is invisible. `suppressOutput` is a no-op.
+- Stop hook: exit 2 or `decision:block` loops the turn (8-continuation cap); check `stop_hook_active`.
+- `transcript_path` may lag at Stop; use `last_assistant_message`.
+- On Windows Git Bash, backslashes in command paths are swallowed; always forward slashes in settings commands.
+- plugin `bin/` not installed by claude.ai/Cowork; plugin agents ignore `hooks`/`mcpServers`/`permissionMode`.
+- `skillOverrides` ignores plugin skills. `statusLine` is a settings key, not a plugin component.
+- Marketplace entry `hooks` must be an inline object, not a path.
+- ~/.claude is relocated by `CLAUDE_CONFIG_DIR` (and so is ~/.claude.json); honor it. `CLAUDE_CODE_PLUGIN_CACHE_DIR` relocates the plugins root.
+- Docs host is not reachable by curl from this sandbox (proxy 403); only WebFetch works.
+
+## Status
+DONE_WITH_CONCERNS. F1, F2, F4 (substitution, shells), F5 (except mcp JSON path), F8 verified. UNVERIFIED items: (a) `systemMessage` rendering on SessionStart and Stop (and Stop plain stdout); (b) `installed_plugins.json` full schema; (c) `~/.claude.json` exact keys for `disabledMcpServers` and user-scope `mcpServers`; (d) transcript `usage` field names and context-window size in transcript, streaming duplicates; (e) Windows without Git Bash, non-ASCII paths, exec bit after plugin copy, hook-PATH lookup of `bin/`; (f) plugin-shipped statusLine (no key found, absence only); (g) `${CLAUDE_PLUGIN_ROOT}` inside skill ``!`...` `` commands. Each needs a Task-1 empirical smoke test on a real install. Commit step intentionally not done (no git commands allowed; commit message when done: `docs: add verified Claude Code facts` with the Co-Authored-By and Claude-Session trailers from the attribution reminder).
