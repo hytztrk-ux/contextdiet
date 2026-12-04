@@ -194,6 +194,28 @@ fn bad_arguments_under_hook_exit_zero_silently() {
 }
 
 #[test]
+fn help_under_hook_still_prints_and_out_of_range_window_is_ignored() {
+    let e = Env::new();
+    for args in [&["hook", "--help"][..], &["statusline", "--help"]] {
+        let o = e.cmd(args).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        assert!(!o.stdout.is_empty(), "{args:?}");
+    }
+    std::fs::create_dir_all(e.data()).unwrap();
+    for w in ["10", "5000000"] {
+        std::fs::write(
+            e.data().join("window.json"),
+            format!(r#"{{"context_window_size":{w}}}"#),
+        )
+        .unwrap();
+        e.at(60, &[]);
+        let m = message(&e.stop("s"));
+        assert!(m.contains("≈60% of 200k"), "{w}: {m}");
+        std::fs::remove_dir_all(e.data().join("sessions")).ok();
+    }
+}
+
+#[test]
 fn silent_without_transcript_or_on_garbage_input() {
     let e = Env::new();
     assert_eq!(out(&e.stop("s")), "");

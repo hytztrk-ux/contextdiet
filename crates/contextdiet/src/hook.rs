@@ -203,7 +203,7 @@ pub fn saved_window(data_dir: &Path) -> Option<u64> {
         .flatten()?
         .get("context_window_size")?
         .as_u64()
-        .filter(|w| *w > 0)
+        .filter(|w| (50_000..=2_000_000).contains(w))
 }
 
 /// Threshold warning. X = tokens above an assumed post-compact size of 15%

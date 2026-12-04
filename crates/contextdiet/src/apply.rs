@@ -64,6 +64,9 @@ pub enum UndoResult {
     Removed {
         file_deleted: bool,
         saved_current: Option<PathBuf>,
+        /// Keys (dotted) whose current value is not what ContextDiet wrote,
+        /// so the user's value was left alone.
+        kept_changed: Vec<String>,
     },
 }
 
@@ -86,6 +89,12 @@ pub enum ApplyError {
     BackupMissing {
         path: PathBuf,
     },
+    /// The undo record names a backup but cannot say what was written.
+    UnusableRecord {
+        path: PathBuf,
+        backup: PathBuf,
+        file: PathBuf,
+    },
 }
 
 impl fmt::Display for ApplyError {
@@ -102,6 +111,13 @@ impl fmt::Display for ApplyError {
                 path.display()
             ),
             ApplyError::Io { path, message } => write!(f, "{}: {message}", path.display()),
+            ApplyError::UnusableRecord { path, backup, file } => write!(
+                f,
+                "{} is incomplete, so nothing was undone and the record was kept. To go back by hand, copy {} over {}",
+                path.display(),
+                backup.display(),
+                file.display()
+            ),
             ApplyError::BackupMissing { path } => write!(
                 f,
                 "the backup {} is missing, so the previous settings cannot be restored",
@@ -217,26 +233,30 @@ pub fn plan(report: &Report, only: Option<&[String]>) -> Vec<Change> {
         .collect()
 }
 
-/// Apply one change to `root`. `Ok(true)` when something changed.
+/// Apply one change to `root`. `Ok(Some(prior))` when something changed:
+/// `prior` is what undo needs to put back. For an object key it is
+/// `{"absent":true}` or `{"value":<old>}`; for the MCP array it is
+/// `{"array_existed":bool}` (the element itself was absent).
 fn apply_change(
     root: &mut Map<String, Value>,
     c: &Change,
     file: &Path,
-) -> Result<bool, ApplyError> {
+) -> Result<Option<Value>, ApplyError> {
     let shape = |key: &str| ApplyError::Shape {
         path: file.to_path_buf(),
         key: key.to_string(),
     };
     if c.adds_array_element() {
+        let existed = root.contains_key(ARRAY_KEY);
         let slot = root
             .entry(ARRAY_KEY)
             .or_insert_with(|| Value::Array(Vec::new()));
         let arr = slot.as_array_mut().ok_or_else(|| shape(ARRAY_KEY))?;
         if arr.contains(&c.new_value) {
-            return Ok(false);
+            return Ok(None);
         }
         arr.push(c.new_value.clone());
-        return Ok(true);
+        return Ok(Some(json!({"array_existed": existed})));
     }
     let (last, parents) = c.setting_path.split_last().expect("non-empty path");
     let mut cur = root;
@@ -248,10 +268,14 @@ fn apply_change(
             .ok_or_else(|| shape(key))?;
     }
     if cur.get(last) == Some(&c.new_value) {
-        return Ok(false);
+        return Ok(None);
     }
+    let prior = match cur.get(last) {
+        Some(v) => json!({"value": v}),
+        None => json!({"absent": true}),
+    };
     cur.insert(last.clone(), c.new_value.clone());
-    Ok(true)
+    Ok(Some(prior))
 }
 
 /// FNV-1a, enough to notice that the file changed since apply.
@@ -292,14 +316,17 @@ fn utc_timestamp() -> String {
 /// Dry-run of the edit: the new file content and the changes that really
 /// change something. Fails (writing nothing) on a malformed target or a
 /// wrong-typed key.
-fn build(paths: &ClaudePaths, changes: &[Change]) -> Result<(Value, Vec<Change>), ApplyError> {
+fn build(
+    paths: &ClaudePaths,
+    changes: &[Change],
+) -> Result<(Value, Vec<(Change, Value)>), ApplyError> {
     let file = target_path(paths);
     let mut root = read_target(paths)?.unwrap_or_else(|| json!({}));
     let mut effective = Vec::new();
     let map = root.as_object_mut().expect("checked to be an object");
     for c in changes {
-        if apply_change(map, c, &file)? {
-            effective.push(c.clone());
+        if let Some(prior) = apply_change(map, c, &file)? {
+            effective.push((c.clone(), prior));
         }
     }
     Ok((root, effective))
@@ -353,15 +380,22 @@ pub fn execute(paths: &ClaudePaths, changes: &[Change]) -> Result<Applied, Apply
         .as_ref()
         .and_then(|p| p["changes"].as_array().cloned())
         .unwrap_or_default();
-    for c in &effective {
-        let v = json!({
+    for (c, prior) in &effective {
+        // The prior state of a key is the one the FIRST apply saw.
+        let same = |e: &Value| {
+            e["setting_path"] == json!(c.setting_path)
+                && (!c.adds_array_element() || e["new_value"] == c.new_value)
+        };
+        if let Some(e) = all.iter_mut().find(|e| same(e)) {
+            e["new_value"] = c.new_value.clone();
+            continue;
+        }
+        all.push(json!({
             "item_id": c.item_id,
             "setting_path": c.setting_path,
             "new_value": c.new_value,
-        });
-        if !all.contains(&v) {
-            all.push(v);
-        }
+            "prior": prior,
+        }));
     }
     let original_backup = match &previous {
         Some(p) => p["backup"].clone(),
@@ -429,33 +463,104 @@ fn bad_record(path: &Path, message: &str) -> ApplyError {
     }
 }
 
-/// Remove what `change` added from `root`, pruning containers left empty.
-fn remove_change(root: &mut Map<String, Value>, path: &[String], value: &Value, array: bool) {
-    fn go(map: &mut Map<String, Value>, path: &[String], value: &Value, array: bool) {
-        let Some((first, rest)) = path.split_first() else {
-            return;
-        };
-        if rest.is_empty() {
-            if array {
-                if let Some(Value::Array(a)) = map.get_mut(first) {
-                    a.retain(|v| v != value);
-                    if a.is_empty() {
-                        map.remove(first);
-                    }
-                }
-            } else if map.get(first) == Some(value) {
-                map.remove(first);
-            }
-            return;
-        }
-        if let Some(Value::Object(inner)) = map.get_mut(first) {
-            go(inner, rest, value, array);
-            if inner.is_empty() {
-                map.remove(first);
-            }
+fn get_path<'a>(map: &'a Map<String, Value>, path: &[String]) -> Option<&'a Value> {
+    let (first, rest) = path.split_first()?;
+    let v = map.get(first)?;
+    if rest.is_empty() {
+        Some(v)
+    } else {
+        get_path(v.as_object()?, rest)
+    }
+}
+
+/// Set a value at `path`, creating parent objects. False when a parent is
+/// not an object (the user changed the shape).
+fn set_path(map: &mut Map<String, Value>, path: &[String], value: Value) -> bool {
+    let Some((first, rest)) = path.split_first() else {
+        return false;
+    };
+    if rest.is_empty() {
+        map.insert(first.clone(), value);
+        return true;
+    }
+    match map
+        .entry(first.as_str())
+        .or_insert_with(|| Value::Object(Map::new()))
+    {
+        Value::Object(inner) => set_path(inner, rest, value),
+        _ => false,
+    }
+}
+
+/// Remove the key at `path`, pruning containers left empty.
+fn remove_path(map: &mut Map<String, Value>, path: &[String]) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        map.remove(first);
+        return;
+    }
+    if let Some(Value::Object(inner)) = map.get_mut(first) {
+        remove_path(inner, rest);
+        if inner.is_empty() {
+            map.remove(first);
         }
     }
-    go(root, path, value, array);
+}
+
+/// Take one recorded change back out of `map`. Returns the dotted path when
+/// the user's current value is no longer what ContextDiet wrote and was left
+/// alone. `backup_root` is the original file, used for records written
+/// before prior states were recorded.
+fn revert_change(
+    map: &mut Map<String, Value>,
+    c: &Value,
+    backup_root: Option<&Value>,
+) -> Option<String> {
+    let path: Vec<String> = c["setting_path"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_string))
+        .collect();
+    if path.is_empty() {
+        return None;
+    }
+    let value = &c["new_value"];
+    let prior = c.get("prior").filter(|p| p.is_object());
+    if path.len() == 1 && path[0] == ARRAY_KEY {
+        let existed = prior.is_some_and(|p| p["array_existed"].as_bool() == Some(true));
+        if let Some(Value::Array(a)) = map.get_mut(ARRAY_KEY) {
+            a.retain(|v| v != value);
+            if a.is_empty() && !existed {
+                map.remove(ARRAY_KEY);
+            }
+        }
+        return None;
+    }
+    match get_path(map, &path) {
+        None => None,
+        Some(cur) if cur != value => Some(path.join(".")),
+        Some(_) => {
+            let restore = match prior {
+                Some(p) => p.get("value").cloned(),
+                // Old record without a prior state: the backup's value if
+                // there is one, else the key goes away.
+                None => backup_root
+                    .and_then(Value::as_object)
+                    .and_then(|b| get_path(b, &path))
+                    .cloned(),
+            };
+            match restore {
+                Some(v) => {
+                    set_path(map, &path, v);
+                }
+                None => remove_path(map, &path),
+            }
+            None
+        }
+    }
 }
 
 /// Revert the last apply recorded in `last-apply.json`.
@@ -492,6 +597,16 @@ pub fn undo(paths: &ClaudePaths) -> Result<UndoResult, ApplyError> {
         Some(Value::Null) => None,
         _ => return Err(bad_record(&record_path, "missing \"backup\" field")),
     };
+    if let Some(name) = &backup_name
+        && record["written_hash"].as_str().is_none()
+        && !record["changes"].is_array()
+    {
+        return Err(ApplyError::UnusableRecord {
+            path: record_path,
+            backup: backups_dir(paths).join(name),
+            file,
+        });
+    }
     let current = match std::fs::read(&file) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -522,17 +637,17 @@ pub fn undo(paths: &ClaudePaths) -> Result<UndoResult, ApplyError> {
             let mut root = read_target(paths)?;
             let mut file_deleted = false;
             let mut saved_current = None;
+            let mut kept_changed = Vec::new();
+            let backup_root = original.as_deref().and_then(|name| {
+                let bytes = std::fs::read(backups_dir(paths).join(name)).ok()?;
+                serde_json::from_slice::<Value>(&bytes).ok()
+            });
             if let Some(Value::Object(map)) = root.as_mut() {
                 let before_removal = map.clone();
                 for c in record["changes"].as_array().into_iter().flatten() {
-                    let path: Vec<String> = c["setting_path"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|s| s.as_str().map(str::to_string))
-                        .collect();
-                    let array = path.len() == 1 && path[0] == ARRAY_KEY;
-                    remove_change(map, &path, &c["new_value"], array);
+                    if let Some(k) = revert_change(map, c, backup_root.as_ref()) {
+                        kept_changed.push(k);
+                    }
                 }
                 // Only touch the file when something is really removed, and
                 // keep its current content as a backup first.
@@ -553,6 +668,7 @@ pub fn undo(paths: &ClaudePaths) -> Result<UndoResult, ApplyError> {
             UndoResult::Removed {
                 file_deleted,
                 saved_current,
+                kept_changed,
             }
         }
     };
@@ -584,6 +700,7 @@ struct Text {
     undo_saved_copy: &'static str,
     undo_removed: &'static str,
     undo_deleted: &'static str,
+    undo_kept: &'static str,
     tokens: &'static str,
     no_saving: &'static str,
 }
@@ -610,6 +727,7 @@ const EN: Text = Text {
     undo_saved_copy: "A backup of the file as it was found is at {path}.",
     undo_removed: "Removed the settings ContextDiet added to {path}; everything else in the file was kept.",
     undo_deleted: "The file would have been empty, so it was deleted.",
+    undo_kept: "Left as you set it (changed after apply): {keys}.",
     tokens: "tokens",
     no_saving: "no measured saving",
 };
@@ -636,6 +754,7 @@ const TR: Text = Text {
     undo_saved_copy: "Dosyanın bulunduğu hâlinin yedeği {path} konumunda.",
     undo_removed: "ContextDiet'in {path} dosyasına eklediği ayarlar kaldırıldı; dosyadaki diğer her şey korundu.",
     undo_deleted: "Dosya boş kalacağı için silindi.",
+    undo_kept: "Sizin ayarladığınız gibi bırakıldı (uygulamadan sonra değişmişti): {keys}.",
     tokens: "jeton",
     no_saving: "ölçülmüş tasarruf yok",
 };
@@ -745,9 +864,14 @@ pub fn render_undo(r: &UndoResult, paths: &ClaudePaths, lang: Lang) -> String {
         UndoResult::Removed {
             file_deleted,
             saved_current,
+            kept_changed,
         } => {
             let mut o = t.undo_removed.replace("{path}", &file);
             o.push('\n');
+            if !kept_changed.is_empty() {
+                o.push_str(&t.undo_kept.replace("{keys}", &kept_changed.join(", ")));
+                o.push('\n');
+            }
             if let Some(s) = saved_current {
                 o.push_str(
                     &t.undo_saved_copy
@@ -889,6 +1013,7 @@ mod tests {
         let Ok(UndoResult::Removed {
             saved_current: Some(s),
             file_deleted: false,
+            ..
         }) = undo(&paths)
         else {
             panic!("expected removal with a saved copy");
@@ -972,6 +1097,7 @@ mod tests {
         let Ok(UndoResult::Removed {
             saved_current: None,
             file_deleted: false,
+            ..
         }) = undo(&paths)
         else {
             panic!("expected a no-op undo");
@@ -1084,5 +1210,139 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+    }
+
+    fn plugin_change(id: &str, v: Value) -> Change {
+        Change {
+            item_id: format!("plugin:{id}"),
+            setting_path: vec!["enabledPlugins".into(), id.into()],
+            new_value: v,
+        }
+    }
+
+    fn read_json(p: &Path) -> Value {
+        serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn undo_after_later_edit_restores_the_prior_value_not_removes_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":true}}"#).unwrap();
+        execute(&paths, &[plugin_change("x@m", json!(false))]).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"enabledPlugins":{"x@m":false},"permissions":{"allow":["Bash"]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(undo(&paths), Ok(UndoResult::Removed { .. })));
+        assert_eq!(
+            read_json(&file),
+            json!({"enabledPlugins":{"x@m":true},"permissions":{"allow":["Bash"]}})
+        );
+    }
+
+    #[test]
+    fn prior_value_survives_two_applies_with_an_edit_in_between() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":true}}"#).unwrap();
+        execute(&paths, &[plugin_change("x@m", json!(false))]).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"enabledPlugins":{"x@m":false},"permissions":{"allow":["Bash"]}}"#,
+        )
+        .unwrap();
+        execute(&paths, &[plugin_change("y@m", json!(false))]).unwrap();
+        assert!(matches!(undo(&paths), Ok(UndoResult::Removed { .. })));
+        assert_eq!(
+            read_json(&file),
+            json!({"enabledPlugins":{"x@m":true},"permissions":{"allow":["Bash"]}})
+        );
+    }
+
+    #[test]
+    fn key_absent_before_is_absent_after_and_array_state_is_restored() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"disabledMcpjsonServers":["old"]}"#).unwrap();
+        let mcp = |n: &str| Change {
+            item_id: format!("mcp:{n}"),
+            setting_path: vec![ARRAY_KEY.into()],
+            new_value: json!(n),
+        };
+        execute(&paths, &[mcp("new"), plugin_change("a@m", json!(false))]).unwrap();
+        let mut v = read_json(&file);
+        v["later"] = json!(1);
+        std::fs::write(&file, v.to_string()).unwrap();
+        assert!(matches!(undo(&paths), Ok(UndoResult::Removed { .. })));
+        assert_eq!(
+            read_json(&file),
+            json!({"disabledMcpjsonServers":["old"],"later":1})
+        );
+    }
+
+    #[test]
+    fn value_changed_by_the_user_after_apply_is_left_alone_and_reported() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":true}}"#).unwrap();
+        execute(&paths, &[plugin_change("x@m", json!(false))]).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":"mine"},"p":1}"#).unwrap();
+        let r = undo(&paths).unwrap();
+        let UndoResult::Removed { kept_changed, .. } = &r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(kept_changed, &["enabledPlugins.x@m"]);
+        assert_eq!(
+            read_json(&file),
+            json!({"enabledPlugins":{"x@m":"mine"},"p":1})
+        );
+        assert!(render_undo(&r, &paths, Lang::En).contains("enabledPlugins.x@m"));
+        assert!(render_undo(&r, &paths, Lang::Tr).contains("enabledPlugins.x@m"));
+    }
+
+    #[test]
+    fn old_record_without_prior_falls_back_to_the_backup_value() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":true}}"#).unwrap();
+        execute(&paths, &[plugin_change("x@m", json!(false))]).unwrap();
+        let rp = last_apply_path(&paths);
+        let mut rec = read_json(&rp);
+        rec["changes"][0].as_object_mut().unwrap().remove("prior");
+        jsonfile::write_atomic(&rp, &rec).unwrap();
+        std::fs::write(&file, r#"{"enabledPlugins":{"x@m":false},"p":1}"#).unwrap();
+        assert!(matches!(undo(&paths), Ok(UndoResult::Removed { .. })));
+        assert_eq!(
+            read_json(&file),
+            json!({"enabledPlugins":{"x@m":true},"p":1})
+        );
+    }
+
+    #[test]
+    fn record_with_backup_but_no_hash_or_changes_is_refused_and_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = paths_in(d.path());
+        let file = target_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{\"a\":1}").unwrap();
+        let rp = last_apply_path(&paths);
+        jsonfile::write_atomic(&rp, &json!({"backup": "settings.local.json.1.bak"})).unwrap();
+        let e = undo(&paths).unwrap_err();
+        assert!(matches!(e, ApplyError::UnusableRecord { .. }));
+        assert!(e.to_string().contains("settings.local.json.1.bak"));
+        assert!(rp.exists());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"a\":1}");
     }
 }

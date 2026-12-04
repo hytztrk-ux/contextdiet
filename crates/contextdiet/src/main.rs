@@ -272,13 +272,15 @@ fn main() -> ExitCode {
         Err(e) => {
             // Hooks and the status line must never fail the host: exit 2 on
             // Stop would block the stop. Bad arguments there are silent.
-            if matches!(
-                std::env::args_os()
-                    .nth(1)
-                    .and_then(|a| a.into_string().ok())
-                    .as_deref(),
-                Some("hook" | "statusline")
-            ) {
+            if e.use_stderr()
+                && matches!(
+                    std::env::args_os()
+                        .nth(1)
+                        .and_then(|a| a.into_string().ok())
+                        .as_deref(),
+                    Some("hook" | "statusline")
+                )
+            {
                 return ExitCode::SUCCESS;
             }
             e.exit();
