@@ -34,6 +34,21 @@ impl ClaudePaths {
     }
 }
 
+impl ClaudePaths {
+    /// `$CLAUDE_PLUGIN_DATA` if set and non-empty, else `<user_dir>/contextdiet`.
+    /// Not created here; writers create it lazily.
+    pub fn data_dir(&self) -> PathBuf {
+        resolve_data_dir(std::env::var_os("CLAUDE_PLUGIN_DATA"), &self.user_dir)
+    }
+}
+
+fn resolve_data_dir(plugin_data: Option<OsString>, user_dir: &Path) -> PathBuf {
+    match plugin_data.filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => user_dir.join("contextdiet"),
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     resolve_home(
         std::env::var_os("USERPROFILE"),
@@ -119,6 +134,23 @@ mod tests {
     #[test]
     fn both_empty_is_none() {
         assert_eq!(resolve_home(Some(OsString::new()), None, true), None);
+    }
+
+    #[test]
+    fn data_dir_env_then_fallback() {
+        let u = Path::new("/h/.claude");
+        assert_eq!(
+            resolve_data_dir(Some("/data".into()), u),
+            PathBuf::from("/data")
+        );
+        assert_eq!(
+            resolve_data_dir(Some(OsString::new()), u),
+            PathBuf::from("/h/.claude/contextdiet")
+        );
+        assert_eq!(
+            resolve_data_dir(None, u),
+            PathBuf::from("/h/.claude/contextdiet")
+        );
     }
 
     #[test]

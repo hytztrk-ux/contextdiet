@@ -1,11 +1,14 @@
 mod apply;
+mod config;
 mod estimate;
+mod hook;
 mod inventory;
 mod jsonfile;
 mod paths;
 mod report;
 mod rules;
 mod settings;
+mod state;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -67,7 +70,11 @@ enum ConfigAction {
     /// Print one key, or all keys when omitted
     Get { key: Option<String> },
     /// Set a key to a value
-    Set { key: String, value: String },
+    Set {
+        key: String,
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -92,7 +99,10 @@ fn scan(project: Option<PathBuf>, json: bool) -> ExitCode {
     if json {
         println!("{}", report::render_json(&report));
     } else {
-        print!("{}", report::render_text(&report, report::Lang::from_env()));
+        print!(
+            "{}",
+            report::render_text(&report, config::effective_lang(&paths.data_dir()))
+        );
     }
     ExitCode::SUCCESS
 }
@@ -103,8 +113,8 @@ fn apply_cmd(
     yes: bool,
     only: Option<Vec<String>>,
 ) -> ExitCode {
-    let lang = report::Lang::from_env();
     let paths = paths::ClaudePaths::discover(project.as_deref());
+    let lang = config::effective_lang(&paths.data_dir());
     // Refuse early (also for the plan) when the target file cannot be edited.
     if let Err(e) = apply::read_target(&paths) {
         eprintln!("contextdiet: {e}");
@@ -165,8 +175,8 @@ fn apply_cmd(
 }
 
 fn undo_cmd(project: Option<PathBuf>) -> ExitCode {
-    let lang = report::Lang::from_env();
     let paths = paths::ClaudePaths::discover(project.as_deref());
+    let lang = config::effective_lang(&paths.data_dir());
     match apply::undo(&paths) {
         Ok(r) => {
             print!("{}", apply::render_undo(&r, &paths, lang));
@@ -175,6 +185,48 @@ fn undo_cmd(project: Option<PathBuf>) -> ExitCode {
         Err(e) => {
             eprintln!("contextdiet: {e}");
             ExitCode::from(1)
+        }
+    }
+}
+
+fn config_cmd(action: ConfigAction) -> ExitCode {
+    let data_dir = paths::ClaudePaths::discover(None).data_dir();
+    let mut cfg = config::Config::load(&data_dir);
+    match action {
+        ConfigAction::Get { key: None } => {
+            for k in config::KEYS {
+                println!("{k} = {}", cfg.get(k).unwrap_or_default());
+            }
+            ExitCode::SUCCESS
+        }
+        ConfigAction::Get { key: Some(k) } => match cfg.get(&k) {
+            Some(v) => {
+                println!("{v}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!(
+                    "contextdiet: unknown key {k}. Valid keys: {}",
+                    config::KEYS.join(", ")
+                );
+                ExitCode::from(2)
+            }
+        },
+        ConfigAction::Set { key, value } => {
+            if let Err(e) = cfg.set(&key, &value) {
+                eprintln!("contextdiet: {e}");
+                return ExitCode::from(2);
+            }
+            match cfg.save(&data_dir) {
+                Ok(()) => {
+                    println!("{key} = {}", cfg.get(&key).unwrap_or_default());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("contextdiet: cannot write config: {e}");
+                    ExitCode::from(1)
+                }
+            }
         }
     }
 }
@@ -189,9 +241,14 @@ fn main() -> ExitCode {
             only,
         } => apply_cmd(project, dry_run, yes, only),
         Command::Undo { project } => undo_cmd(project),
-        _ => {
-            eprintln!("contextdiet: not implemented");
-            ExitCode::from(2)
+        Command::Config { action } => config_cmd(action),
+        Command::Hook { event } => {
+            match event {
+                HookEvent::SessionStart => hook::session_start(),
+                // No Stop behaviour yet; hooks never fail the session.
+                HookEvent::Stop => {}
+            }
+            ExitCode::SUCCESS
         }
     }
 }
