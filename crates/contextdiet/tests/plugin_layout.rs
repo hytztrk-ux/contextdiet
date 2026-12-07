@@ -48,9 +48,12 @@ fn marketplace_points_at_release_branch_subdir() {
     assert!(m["name"].as_str().unwrap().is_ascii());
     assert!(m["owner"]["name"].as_str().is_some_and(|n| !n.is_empty()));
     let plugins = m["plugins"].as_array().unwrap();
-    assert_eq!(plugins.len(), 1);
+    let names: Vec<_> = plugins
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["contextdiet", "contextdiet-app"]);
     let p = &plugins[0];
-    assert_eq!(p["name"], "contextdiet");
     assert_eq!(p["source"]["source"], "git-subdir");
     assert_eq!(
         p["source"]["url"],
@@ -59,6 +62,27 @@ fn marketplace_points_at_release_branch_subdir() {
     assert_eq!(p["source"]["path"], "plugin");
     assert_eq!(p["source"]["ref"], "release");
     assert!(p.get("version").is_none());
+}
+
+#[test]
+fn app_companion_is_a_local_skill_only_plugin() {
+    let m = json(".claude-plugin/marketplace.json");
+    let p = m["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "contextdiet-app")
+        .expect("contextdiet-app listed in the marketplace");
+    assert_eq!(p["source"], "./app");
+    assert!(p.get("version").is_none());
+
+    let a = json("app/.claude-plugin/plugin.json");
+    assert_eq!(a["name"], "contextdiet-app");
+    assert!(a.get("version").is_none(), "version must not be pinned");
+    assert!(a["description"].as_str().is_some_and(|d| !d.is_empty()));
+    let fm = frontmatter("app/skills/context-diet/SKILL.md");
+    assert_eq!(fm_value(&fm, "name").as_deref(), Some("context-diet"));
+    assert!(fm_value(&fm, "description").is_some());
 }
 
 #[test]
